@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { FakeWebSocket } from "../src/testing.js";
 import {
   bridgeWebSockets,
@@ -8,16 +8,16 @@ import {
   sendOutputAcknowledgement,
 } from "../src/worker.js";
 
-function acceptsNativeWebSocket(socket: WebSocket): void {
-  bridgeWebSockets(socket, socket);
-}
-void acceptsNativeWebSocket;
-
 function redactTestToken(reason: string): string {
   return reason.replace(/token=[^ ]+/g, "token=[redacted]");
 }
 
 describe("bridgeWebSockets", () => {
+  it("accepts native WebSocket types", () => {
+    expectTypeOf<WebSocket>().toExtend<Parameters<typeof bridgeWebSockets>[0]>();
+    expectTypeOf<WebSocket>().toExtend<Parameters<typeof bridgeWebSockets>[1]>();
+  });
+
   it.each([
     ["left", "Buffer"],
     ["left", "ArrayBuffer"],
