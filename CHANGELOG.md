@@ -11,6 +11,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Changed
 
+- Refresh Oxfmt, Oxlint, tsdown, Vite, WebSocket test tooling, and the paired CodeQL actions while preserving runtime floors, optional peers, and the two-day cooldown. (#183, #184, thanks @dependabot[bot])
+
 - Refresh mature test, lint, formatting, and bundling dependencies and update actions/setup-node to 7.2.0 while preserving the two-day cooldown and pnpm 11.28.6. (thanks @dependabot[bot])
 
 - Refresh browser-test, formatting, lint, and build tooling under the two-day cooldown; align pnpm 11.28.6 across validation, release, and benchmark provenance, and update CodeQL to 4.39.3. (#160, #162, thanks @dependabot[bot])

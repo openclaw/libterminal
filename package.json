@@ -94,14 +94,14 @@
     "@xterm/xterm": "6.0.0",
     "ghostty-web": "0.4.0",
     "node-pty": "^1.1.0",
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.93.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2006",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.9",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.2",
     "vitest": "^5.1.0",
-    "ws": "^8.22.2"
+    "ws": "^8.23.2"
   },
   "peerDependencies": {
     "ghostty-web": "0.4.0",
