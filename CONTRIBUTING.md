@@ -69,8 +69,12 @@ Protocol definitions, exported types, event ordering, cancellation behavior, and
 error shapes are public compatibility surfaces. Prefer additive changes and call
 out any deliberate break explicitly.
 
-Follow [the shared skill setup](.agents/skills/autoreview/SKILL.md) once.
-For non-trivial changes, run the shared autoreview helper before handoff:
+## Independent review
+
+Non-trivial changes need a P0–P3 review before handoff. Reuse a completed
+ClawSweeper review only if it covers the entire final diff through P3.
+Otherwise, including for unpushed changes, use the [local setup](.agents/skills/autoreview/SKILL.md)
+without waiting for a hosted review.
 
 ```bash
 python3 "$HOME/.agents/skills/autoreview/scripts/autoreview" --max-priority P3
