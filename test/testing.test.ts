@@ -98,6 +98,8 @@ describe("testing helpers", () => {
     expect(events).toEqual([0]);
     expect(() => clock.setTimeout(record, Number.MAX_VALUE)).toThrow(RangeError);
     expect(() => clock.advanceBy(Number.MAX_VALUE)).toThrow(RangeError);
+    expect(() => clock.setTimeout(record, 1)).toThrow(RangeError);
+    expect(() => clock.advanceBy(1)).toThrow(RangeError);
     expect(clock.now()).toBe(Number.MAX_VALUE);
   });
 

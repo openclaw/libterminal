@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Reject non-finite delays and overflowing advances before they can corrupt manual clock time.
+- Reject non-finite delays, overflowing clock advances and positive delays below the current clock resolution.
 
 - Decode iterated terminal text before the producer can reuse a chunk, preserving UTF-8 characters across chunk boundaries.
 
