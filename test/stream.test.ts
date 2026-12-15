@@ -498,6 +498,53 @@ describe("BatchPublisher", () => {
     }
   });
 
+  it("lets a pending stop use the long deadline to forward its flush", async () => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    const delivered = Promise.withResolvers<void>();
+    const flush = publisher.flush.bind(publisher);
+    const override = vi
+      .spyOn(publisher, "flush")
+      .mockImplementationOnce(() => delivered.promise)
+      .mockImplementationOnce(async () => {
+        await flush();
+        delivered.resolve();
+      });
+    try {
+      publisher.write(Uint8Array.of(7));
+      const stop = publisher.stop();
+      await vi.advanceTimersByTimeAsync(2_147_483_648);
+      expect(override).toHaveBeenCalledTimes(2);
+      await stop;
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(7));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      delivered.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases an owned long timer once an overridden stop flush settles", async () => {
+    vi.useFakeTimers();
+    const publisher = new BatchPublisher(async () => {}, { flushIntervalMs: 2_147_483_648 });
+    vi.spyOn(publisher, "flush").mockResolvedValueOnce(undefined);
+    let stop: Promise<void> | undefined;
+    const now = vi.spyOn(performance, "now").mockImplementationOnce(() => {
+      stop = publisher.stop();
+      return 0;
+    });
+    try {
+      publisher.write(Uint8Array.of(1));
+      expect(stop).toBeDefined();
+      await stop;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels a rearmed long timer when the publisher stops", async () => {
     vi.useFakeTimers();
     const maxDelay = 2_147_483_647;

@@ -403,7 +403,7 @@ export class BatchPublisher {
         return;
       }
       // Reading an instrumented clock can stop the publisher or start another batch.
-      if (this.stopped || this.chunks !== batch) {
+      if (this.chunks !== batch) {
         return;
       }
       if (remaining <= 0) {
@@ -468,7 +468,14 @@ export class BatchPublisher {
     try {
       this.detachAbort();
     } finally {
-      await (this.stopFlush ?? this.pending);
+      try {
+        await (this.stopFlush ?? this.pending);
+      } finally {
+        // A deferred flush can use the deadline until it settles.
+        if (this.flushIntervalMs > maxTimerDelay) {
+          this.clearTimer();
+        }
+      }
     }
   }
 
