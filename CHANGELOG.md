@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Reject PTY resize requests after the process exits, including exits observed while reading the proposed dimensions.
+
 - Pass the validated dimensions to PTY and renderer operations when a caller changes its size object or supplies getters.
 
 - Reject non-finite delays, overflowing clock advances and positive delays below the current clock resolution.

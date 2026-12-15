@@ -231,6 +231,25 @@ describe("spawnLocalPty", () => {
     expect(callbacks).toBe(65);
   });
 
+  it("rejects resize after exit, including an exit during dimension capture", async () => {
+    const driver = new FakePtyDriver();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await expect(
+      session.resize?.({
+        get columns() {
+          driver.emitExit(0, 0);
+          return 80;
+        },
+        rows: 24,
+      }),
+    ).rejects.toMatchObject({ code: "transport_closed" });
+    await session.exit;
+    await expect(session.resize?.({ columns: 80, rows: 24 })).rejects.toMatchObject({
+      code: "transport_closed",
+    });
+    expect(driver.sizes).toEqual([]);
+  });
+
   it("bounds queued PTY output and preserves split UTF-8 input", async () => {
     const fake = new FakePtyDriver();
     const dropped: number[] = [];

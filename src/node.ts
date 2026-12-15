@@ -200,6 +200,11 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     throw error;
   }
 
+  const assertRunning = () => {
+    if (observedExit) {
+      throw new LibterminalError("transport_closed", "PTY has exited");
+    }
+  };
   return {
     output,
     exit,
@@ -213,7 +218,9 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       }
     },
     resize: async (nextSize) => {
+      assertRunning();
       const { columns, rows } = checkedTerminalSize(nextSize);
+      assertRunning();
       terminal.resize(columns, rows);
     },
     close: async () => kill(),
