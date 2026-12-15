@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Decode session IDs and JSON payloads from resizable byte buffers in browsers. Decoded terminal payloads retain their original backing buffer.
+
 - Release both browser controller attachment listeners after failed registration or teardown. Preserve the registration error on setup failure and the first removal error during teardown. Honor cancellation that occurs while either listener is being installed, reading the winning reason once.
 
 - Release partially installed abort listeners when attaching terminal streams or local stdio fails. Return an acquired source iterator without delaying the original setup error. Detached iterator cleanup after setup failure or stdio cancellation observes rejections even if the promise overrides its catch method.

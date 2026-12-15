@@ -1,4 +1,11 @@
-import { byteCount, byteWindow, fixedByteView, payloadView, viewByteLength } from "./bytes.js";
+import {
+  byteCount,
+  byteWindow,
+  fixedByteView,
+  payloadView,
+  textDecoderInput,
+  viewByteLength,
+} from "./bytes.js";
 import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
 import { checkedTerminalSize } from "./size.js";
 
@@ -171,7 +178,9 @@ export function decodeTerminalFrame(
 
   let sessionId: string;
   try {
-    sessionId = sessionIdDecoder.decode(bytes.subarray(offset, offset + sessionIdLength));
+    sessionId = sessionIdDecoder.decode(
+      textDecoderInput(bytes.subarray(offset, offset + sessionIdLength)),
+    );
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal frame session id is not UTF-8", {
       cause,
@@ -302,7 +311,7 @@ export function encodeJsonPayload(value: unknown): Uint8Array {
 
 export function decodeJsonPayload(payload: Uint8Array): unknown {
   try {
-    const value: unknown = JSON.parse(textDecoder.decode(payload));
+    const value: unknown = JSON.parse(textDecoder.decode(textDecoderInput(payload)));
     return value;
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal JSON payload is invalid", { cause });

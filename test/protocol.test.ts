@@ -200,6 +200,27 @@ describe("terminal protocol v2", () => {
     expect(tryDecodeTerminalFrame(new Uint16Array(padded.buffer))).toBeNull();
   });
 
+  it("keeps a decoded payload fixed across shrink and regrowth", () => {
+    const wire = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      payload: Uint8Array.of(65, 66),
+    });
+    const Resizable: new (n: number, options: { maxByteLength: number }) => ArrayBuffer =
+      ArrayBuffer;
+    const backing = new Resizable(wire.length, { maxByteLength: wire.length + 4 });
+    const bytes = new Uint8Array(backing);
+    bytes.set(wire);
+    const { payload } = decodeTerminalFrame(bytes);
+    if (!("resize" in backing) || typeof backing.resize !== "function") {
+      throw new Error("expected a resizable buffer");
+    }
+    backing.resize(wire.length - 1);
+    expect(payload.byteLength).toBe(0);
+    payload[0] = 99;
+    backing.resize(wire.length);
+    expect([...payload]).toEqual([65, 0]);
+  });
+
   it("keeps the wire payload fixed if a subclass creates length-tracking views", () => {
     const Growable: new (n: number, options: { maxByteLength: number }) => SharedArrayBuffer =
       SharedArrayBuffer;
