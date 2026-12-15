@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Restore stdin flow even when a terminal rejects raw mode restoration.
+
 - Read the initial renderer size once when opening a Ghostty terminal.
 
 - Reject PTY resize requests after the process exits, including exits observed while reading the proposed dimensions.

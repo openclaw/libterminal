@@ -305,6 +305,28 @@ export async function attachLocalStdio(
   }
 
   let rawModeSet = false;
+  const restoreInput = () => {
+    let rawFailure: { error: unknown } | undefined;
+    try {
+      if (rawModeSet || (stdin.isTTY && stdin.isRaw !== previousRaw)) {
+        stdin.setRawMode(previousRaw);
+      }
+    } catch (error) {
+      rawFailure = { error };
+    }
+    if (previousFlowing !== true) {
+      try {
+        stdin.pause();
+      } catch (error) {
+        if (!rawFailure) {
+          throw error;
+        }
+      }
+    }
+    if (rawFailure) {
+      throw rawFailure.error;
+    }
+  };
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
@@ -373,12 +395,7 @@ export async function attachLocalStdio(
       stopped.dispose();
       aborted?.dispose();
       options?.signal?.removeEventListener("abort", abort);
-      if (rawModeSet || (stdin.isTTY && stdin.isRaw !== previousRaw)) {
-        stdin.setRawMode(previousRaw);
-      }
-      if (previousFlowing !== true) {
-        stdin.pause();
-      }
+      restoreInput();
     }
   }
 }

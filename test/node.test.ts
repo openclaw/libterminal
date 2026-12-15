@@ -1081,6 +1081,43 @@ describe("attachLocalStdio", () => {
     expect(removed).toEqual(["stdin:data", "stdin:error", "stdout:resize"]);
   });
 
+  it.each([false, true])(
+    "pauses input after raw mode restoration fails (pause throws: %s)",
+    async (pauseThrows) => {
+      const rawError = new Error("could not restore raw mode");
+      const stdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        isRaw: false,
+        setRawMode(raw: boolean) {
+          if (!raw) {
+            throw rawError;
+          }
+          this.isRaw = raw;
+        },
+      });
+      stdin.pause();
+      const pause = vi.spyOn(stdin, "pause");
+      if (pauseThrows) {
+        pause.mockImplementation(() => {
+          throw new Error("could not pause");
+        });
+      }
+      await expect(
+        attachLocalStdio(
+          { output: (async function* () {})(), close: async () => {} },
+          {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+          },
+        ),
+      ).rejects.toBe(rawError);
+      expect(pause).toHaveBeenCalledOnce();
+      if (!pauseThrows) {
+        expect(stdin.readableFlowing).toBe(false);
+      }
+    },
+  );
+
   it.each(["raw mode", "resume", "listener"])("rolls back failed %s setup", async (step) => {
     const signal = new AbortController().signal;
     const failure = new Error("setup failed");
