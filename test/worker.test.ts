@@ -466,6 +466,38 @@ describe("bridgeWebSockets", () => {
     },
   );
 
+  it.each([false, true])(
+    "withholds credit when a transfer throws with immediate acknowledgements %s",
+    async (immediate) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const failure = new Error("send failed");
+      const onError = vi.fn();
+      left.send = (value) => {
+        if (typeof value === "string") {
+          throw new Error("expected binary output");
+        }
+        structuredClone(value, { transfer: [value] });
+        throw failure;
+      };
+      const bridge = bridgeWebSockets(left, right, {
+        acknowledgeRightOutputImmediately: immediate,
+        forwardRightOutputAcknowledgements: !immediate,
+        onError,
+      });
+      const buffer = Uint8Array.of(1, 2, 3).buffer;
+      right.receive({ arrayBuffer: async () => buffer });
+      await bridge.completed;
+      expect(buffer.byteLength).toBe(0);
+      expect(bridge.rightOutputAcknowledgementBytes).toBe(0);
+      expect(right.sent).toEqual([]);
+      expect(onError.mock.calls).toHaveLength(1);
+      expect(onError.mock.calls[0]?.[0]).toBe(failure);
+      expect(left.closed?.code).toBe(1011);
+      expect(right.closed?.code).toBe(1011);
+    },
+  );
+
   it("tracks and forwards right-output acknowledgements", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();
