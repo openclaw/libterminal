@@ -26,6 +26,17 @@ export function fixedByteView(bytes: Uint8Array, length: number): Uint8Array {
   return new Uint8Array(backingBuffer.get!.call(bytes), byteOffset.get!.call(bytes), length);
 }
 
+export function stableByteSource(bytes: Uint8Array, length: number): Uint8Array {
+  return isArrayBuffer(backingBuffer.get!.call(bytes)) ? bytes : fixedByteView(bytes, length);
+}
+
+export function copyByteSuffix(bytes: Uint8Array, length: number, capacity: number): Uint8Array {
+  if (length <= capacity) {
+    return new Uint8Array(stableByteSource(bytes, length));
+  }
+  return fixedByteView(bytes, length).slice(length - capacity);
+}
+
 export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) {
     return false;

@@ -1,4 +1,4 @@
-import { byteCount, fixedByteView } from "./bytes.js";
+import { byteCount, copyByteSuffix } from "./bytes.js";
 
 export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
   private readonly maxBytes: number;
@@ -31,7 +31,7 @@ export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
       return length;
     }
 
-    const chunk = fixedByteView(bytes, length).slice(Math.max(0, length - this.maxBytes));
+    const chunk = copyByteSuffix(bytes, length, this.maxBytes);
     let droppedBytes = 0;
     let removedChunks = 0;
     while (removedChunks < this.chunks.length && this.bytes + length > this.maxBytes) {

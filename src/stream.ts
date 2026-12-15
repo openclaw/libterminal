@@ -1,6 +1,6 @@
 import { abortedResult, AbortWaiter } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
-import { byteCount, concatenateBytes, fixedByteView } from "./bytes.js";
+import { byteCount, concatenateBytes, copyByteSuffix, stableByteSource } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 
 export type TerminalStreamTarget = {
@@ -91,8 +91,7 @@ export class BoundedReplayBuffer {
       return;
     }
     // Buffer.slice() aliases its source; always take ownership of retained bytes.
-    const view = fixedByteView(bytes, length);
-    const chunk = view.slice(Math.max(0, length - this.maxBytes));
+    const chunk = copyByteSuffix(bytes, length, this.maxBytes);
     this.chunks.push(chunk);
     this.storedBytes += chunk.byteLength;
     this.trim();
@@ -163,7 +162,7 @@ export class TerminalFanout {
     if (length === 0) {
       return;
     }
-    const view = fixedByteView(bytes, length);
+    const view = stableByteSource(bytes, length);
     this.replay.append(view);
     // Finish queue mutations before callbacks can publish again or replace subscribers.
     const subscribers = [...this.subscribers];
