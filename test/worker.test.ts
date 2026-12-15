@@ -63,6 +63,26 @@ describe("bridgeWebSockets", () => {
     },
   );
 
+  it("ignores a capture failure after the sender retires its bridge", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const onError = vi.fn();
+    const registrations = vi.spyOn(left, "addEventListener");
+    const bridge = bridgeWebSockets(left, right, { onError });
+    const handler = registrations.mock.calls.find(([type]) => type === "message")![1] as (event: {
+      data: unknown;
+    }) => void;
+    handler({
+      get data(): unknown {
+        bridge.close(1000, "retired");
+        throw new Error("retired capture");
+      },
+    });
+    await bridge.completed;
+    expect(onError).not.toHaveBeenCalled();
+    expect(right.closed?.reason).toBe("retired");
+  });
+
   it("completes teardown when a listener remover throws", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

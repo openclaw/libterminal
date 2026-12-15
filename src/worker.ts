@@ -102,11 +102,17 @@ export function bridgeWebSockets(
   };
 
   const close = (code = 1000, reason = "bridge closed") => {
+    if (stopped) {
+      return;
+    }
     stop();
     closePair(left, right, code, sanitizeReason(reason));
   };
 
   const fail = (error: unknown) => {
+    if (stopped) {
+      return;
+    }
     reportError(error);
     close(1011, "terminal bridge error");
   };
@@ -156,7 +162,10 @@ export function bridgeWebSockets(
         return;
       }
       try {
-        enqueue(captureWebSocketMessageData(event.data));
+        const captured = captureWebSocketMessageData(event.data);
+        if (!stopped) {
+          enqueue(captured);
+        }
       } catch (error) {
         fail(error);
       }
