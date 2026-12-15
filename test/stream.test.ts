@@ -571,7 +571,7 @@ describe("BatchPublisher", () => {
         expect(vi.getTimerCount()).toBe(replace ? 1 : 0);
         publisher.write(Uint8Array.of(3));
         await vi.advanceTimersByTimeAsync(2_147_483_648);
-        const batches = sink.mock.calls.map(([chunk]) => [...chunk]);
+        const batches = sink.mock.calls.map(([chunk]) => Array.from(chunk));
         expect(batches).toEqual(replace ? [[1], [2, 3]] : [[1, 3]]);
         await publisher.stop();
       } finally {
