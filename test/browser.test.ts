@@ -558,6 +558,34 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it("preserves the first setup error while draining reentrant connection requests", () => {
+    const first = new TestTerminalHubSocket();
+    const second = new TestTerminalHubSocket();
+    const healthy = new TestTerminalHubSocket();
+    const sockets = [first, second, healthy];
+    const onError = vi.fn();
+    const client = new TerminalHubClient({
+      url: "ws://example.test",
+      socketFactory: () => sockets.shift()!,
+      onError,
+    });
+    const initial = new Error("first registration");
+    const nested = new Error("nested registration");
+    first.addEventListener = () => {
+      client.connect();
+      client.connect();
+      throw initial;
+    };
+    second.addEventListener = () => {
+      throw nested;
+    };
+    expect(() => client.connect()).toThrow(initial);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(nested);
+    expect(healthy.listenerCount).toBe(4);
+    healthy.open();
+    expect(client.isOpen).toBe(true);
+  });
+
   it.each(["reconnect", "close failure"] as const)(
     "finishes hub setup before honoring a reentrant %s",
     (mode) => {

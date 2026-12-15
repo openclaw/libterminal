@@ -127,7 +127,7 @@ export class TerminalHubClient {
     } finally {
       this.setupRequests = undefined;
       for (const request of requests) {
-        request();
+        this.notify(request);
       }
     }
   }
