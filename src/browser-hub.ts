@@ -78,7 +78,8 @@ export class TerminalHubClient {
     this.detachSocket?.();
     this.socket = socket;
     let retired = false;
-    const acceptsMessages = () => !retired && !this.closedByCaller;
+    const isCurrent = () => !retired;
+    const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
       messageQueue = messageQueue
@@ -91,10 +92,10 @@ export class TerminalHubClient {
         });
     };
     socket.binaryType = "arraybuffer";
-    const open = this.handleOpen(socket);
+    const open = this.handleOpen(acceptsMessages);
     const message = this.handleMessage(acceptsMessages, enqueueMessage);
-    const close = this.handleClose(socket);
-    const error = this.handleError(socket);
+    const close = this.handleClose(isCurrent);
+    const error = this.handleError(isCurrent);
     this.detachSocket = () => {
       retired = true;
       socket.removeEventListener("open", open);
@@ -136,9 +137,9 @@ export class TerminalHubClient {
     safeClose(socket, code, reason, (error) => this.reportError(error));
   }
 
-  private handleOpen(socket: TerminalHubWebSocket): () => void {
+  private handleOpen(acceptsMessages: () => boolean): () => void {
     return () => {
-      if (this.socket !== socket || this.closedByCaller) {
+      if (!acceptsMessages()) {
         return;
       }
       this.send({ type: TerminalMessageType.Hello });
@@ -170,10 +171,10 @@ export class TerminalHubClient {
   }
 
   private handleClose(
-    socket: TerminalHubWebSocket,
+    isCurrent: () => boolean,
   ): (event: { code?: number; reason?: string }) => void {
     return (event) => {
-      if (this.socket !== socket) {
+      if (!isCurrent()) {
         return;
       }
       this.detachSocket?.();
@@ -184,9 +185,9 @@ export class TerminalHubClient {
     };
   }
 
-  private handleError(socket: TerminalHubWebSocket): () => void {
+  private handleError(isCurrent: () => boolean): () => void {
     return () => {
-      if (this.socket === socket) {
+      if (isCurrent()) {
         this.reportError();
       }
     };

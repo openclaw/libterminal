@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Ignore delayed frame conversions and errors from retired hub connections when a transport object is reused.
+- Ignore delayed frame conversions and queued socket callbacks from retired hub connections when a transport object is reused.
 
 - Detach hub event listeners from sockets after peer closure or connection replacement.
 

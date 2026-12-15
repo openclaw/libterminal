@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
@@ -415,6 +416,43 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["close", "open", "error"])(
+    "ignores a retired %s callback already queued by the socket",
+    (event) => {
+      const emitter = new EventEmitter();
+      const socket = {
+        readyState: 1,
+        addEventListener: emitter.on.bind(emitter),
+        removeEventListener: emitter.off.bind(emitter),
+        send: vi.fn(),
+        close: vi.fn(),
+      };
+      const onOpen = vi.fn();
+      const onError = vi.fn();
+      const onClose = vi.fn();
+      const client = new TerminalHubClient({
+        url: "wss://terminal.example",
+        socketFactory: () => socket,
+        onOpen,
+        onClose,
+        onError,
+      });
+      emitter.once(event, () => {
+        socket.readyState = 3;
+        client.connect();
+        socket.readyState = 1;
+        emitter.emit("open");
+      });
+      client.connect();
+      emitter.emit(event, {});
+      expect(client.isOpen).toBe(true);
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+      expect(emitter.listenerCount("message")).toBe(1);
+    },
+  );
+
   it.each(["peer close", "replacement"])("releases socket listeners on %s", (action) => {
     const first = new TestTerminalHubSocket();
     const second = new TestTerminalHubSocket();
