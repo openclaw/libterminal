@@ -77,6 +77,13 @@ describe("terminal protocol v2", () => {
     expect(rows).not.toHaveBeenCalled();
   });
 
+  it("writes the actual payload extent even when a typed array shadows its length", () => {
+    const payload = Uint8Array.of(42, 43);
+    Object.defineProperties(payload, { length: { value: 1 }, byteLength: { value: 1 } });
+    const frame = encodeTerminalFrame({ type: TerminalMessageType.Output, payload });
+    expect([...decodeTerminalFrame(frame).payload]).toEqual([42, 43]);
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(

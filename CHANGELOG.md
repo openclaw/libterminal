@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Write frame payload lengths from the typed array's actual element count and reject lengths that do not fit the wire field.
+
 - Encode the validated frame tag and terminal dimensions even when caller-supplied getters change their values.
 
 - Reject session IDs whose code-unit count already exceeds the configured byte limit before allocating their UTF-8 encoding.

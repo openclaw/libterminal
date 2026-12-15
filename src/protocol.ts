@@ -55,6 +55,9 @@ export type TerminalSubscribe = {
   rows: number;
 };
 
+// TypedArray.set copies the internal element count even if an instance shadows length.
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const elementCount = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 // Session IDs are opaque values: a leading U+FEFF is data, not a byte-order marker.
@@ -92,11 +95,13 @@ export function encodeTerminalFrame(
   }
 
   const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
-  const frameLength = headerLength + payload.length;
+  const payloadLength = elementCount.call(payload) as number;
+  const frameLength = headerLength + payloadLength;
   if (frameLength > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
 
+  assertUint32(payloadLength, "terminal frame payload length");
   const frame = new Uint8Array(frameLength);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   let offset = 0;
@@ -110,7 +115,7 @@ export function encodeTerminalFrame(
   offset += 4;
   frame.set(sessionIdBytes, offset);
   offset += sessionIdBytes.length;
-  view.setUint32(offset, payload.length, true);
+  view.setUint32(offset, payloadLength, true);
   offset += 4;
   frame.set(payload, offset);
   return frame;
