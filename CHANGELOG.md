@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve caller and error close metadata when releasing the last bridge listener would close a socket.
+
 - Retire the WebSocket bridge before forwarding a peer close so a reentrant close is delivered once and completion settles if peer inspection throws.
 
 - Honor close and reconnect requests made while resolving the hub URL or acquiring its socket. Drain reentrant requests in call order and yield between large batches so a synchronous retry loop can recover.

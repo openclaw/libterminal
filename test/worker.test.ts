@@ -13,6 +13,18 @@ function redactTestToken(reason: string): string {
   return reason.replace(/token=[^ ]+/g, "token=[redacted]");
 }
 
+function closeOnLastListener(socket: FakeWebSocket) {
+  const remove = socket.removeEventListener.bind(socket);
+  let remaining = 3;
+  socket.removeEventListener = (type, listener) => {
+    remove(type, listener);
+    if (--remaining === 0 && socket.readyState === 1) {
+      socket.close(1000, "last listener released");
+    }
+  };
+  return () => remaining;
+}
+
 describe("bridgeWebSockets", () => {
   it.each(["left", "right"])(
     "reports an unreadable %s message and closes the bridge",
@@ -211,19 +223,36 @@ describe("bridgeWebSockets", () => {
       const right = new FakeWebSocket();
       const [source, peer] = side === "left" ? [left, right] : [right, left];
       const bridge = bridgeWebSockets(left, right);
-      const remove = peer.removeEventListener.bind(peer);
-      let remaining = 3;
-      peer.removeEventListener = (type, listener) => {
-        remove(type, listener);
-        if (--remaining === 0 && peer.readyState === 1) {
-          peer.close(1000, "last listener released");
-        }
-      };
+      const remaining = closeOnLastListener(peer);
 
       source.emitClose(1008, "control revoked");
       await bridge.completed;
-      expect(remaining).toBe(0);
+      expect(remaining()).toBe(0);
       expect(peer.closed).toEqual({ code: 1008, reason: "control revoked" });
+    },
+  );
+
+  it.each(["caller", "error"])(
+    "preserves a %s close before releasing either socket",
+    async (source) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const bridge = bridgeWebSockets(left, right);
+      const leftRemaining = closeOnLastListener(left);
+      const rightRemaining = closeOnLastListener(right);
+
+      const expected =
+        source === "caller"
+          ? { code: 1001, reason: "leaving" }
+          : { code: 1011, reason: "terminal bridge error" };
+      if (source === "caller") {
+        bridge.close(expected.code, expected.reason);
+      } else {
+        left.emitError();
+      }
+      await bridge.completed;
+      expect([left.closed, right.closed]).toEqual([expected, expected]);
+      expect([leftRemaining(), rightRemaining()]).toEqual([0, 0]);
     },
   );
 

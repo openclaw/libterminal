@@ -116,11 +116,7 @@ export function bridgeWebSockets(
   };
 
   const close = (code = 1000, reason = "bridge closed") => {
-    if (stopped) {
-      return;
-    }
-    stop();
-    closePair(left, right, code, sanitizeReason(reason));
+    stop(() => closePair(left, right, code, sanitizeReason(reason)));
   };
 
   const fail = (error: unknown) => {
