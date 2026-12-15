@@ -7,7 +7,7 @@ export const TERMINAL_WS_VERSION = 2;
 export const DEFAULT_MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_SESSION_ID_BYTES = 4096;
 
-export const TerminalMessageType = {
+export const TerminalMessageType = Object.freeze({
   Hello: 1,
   Welcome: 2,
   Subscribe: 10,
@@ -27,16 +27,16 @@ export const TerminalMessageType = {
   Ping: 60,
   Pong: 61,
   Ack: 62,
-} as const;
+} as const);
 
 export type TerminalMessageType = (typeof TerminalMessageType)[keyof typeof TerminalMessageType];
 
-export const TerminalSubscribeFlags = {
+export const TerminalSubscribeFlags = Object.freeze({
   Output: 1 << 0,
   Snapshot: 1 << 1,
   Events: 1 << 2,
   OutputAcknowledgements: 1 << 3,
-} as const;
+} as const);
 
 export type TerminalFrame = {
   type: TerminalMessageType;

@@ -14,11 +14,25 @@ import {
   encodeTerminalFrame,
   TerminalMessageType,
   tryDecodeTerminalFrame,
+  TerminalSubscribeFlags,
 } from "../src/protocol.js";
 
 const { vectors } = protocol;
 
 describe("terminal protocol v2", () => {
+  it("keeps wire tags and subscription flag values stable across consumers", () => {
+    try {
+      Reflect.set(TerminalMessageType, "Hello", TerminalMessageType.Stop);
+      Reflect.set(TerminalSubscribeFlags, "Output", TerminalSubscribeFlags.Events);
+      const wire = encodeTerminalFrame({ type: TerminalMessageType.Hello });
+      expect(wire[3]).toBe(1);
+      expect(TerminalSubscribeFlags.Output).toBe(1);
+    } finally {
+      Reflect.set(TerminalMessageType, "Hello", 1);
+      Reflect.set(TerminalSubscribeFlags, "Output", 1);
+    }
+  });
+
   it("rejects oversized session IDs before allocating their UTF-8 encoding", () => {
     const sessionId = "界".repeat(4097);
     const encode = vi.spyOn(TextEncoder.prototype, "encode");
