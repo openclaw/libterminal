@@ -298,6 +298,9 @@ async function runPublisherAction(
   }
 }
 
+const shortTimerGroup = Symbol("shortTimerGroup");
+const armShortTimer = Symbol("armShortTimer");
+
 export class BatchPublisher {
   private readonly sink: (bytes: Uint8Array) => Promise<void>;
   private readonly maxBatchBytes: number;
@@ -306,7 +309,7 @@ export class BatchPublisher {
   private chunks: Uint8Array[] = [];
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private shortTimers?: { handles: Set<ReturnType<typeof setTimeout>>; fired: boolean };
+  private [shortTimerGroup]?: { handles: Set<ReturnType<typeof setTimeout>>; fired: boolean };
   private pending: Promise<void> = Promise.resolve();
   private stopFlush?: Promise<void>;
   private failureReported = false;
@@ -373,12 +376,12 @@ export class BatchPublisher {
       );
       return;
     }
-    if (this.timer !== undefined || this.shortTimers?.handles.size) {
+    if (this.timer !== undefined || this[shortTimerGroup]?.handles.size) {
       return;
     }
     const interval = this.flushIntervalMs;
     if (interval <= maxTimerDelay) {
-      this.armShortTimer(interval);
+      this[armShortTimer](interval);
       return;
     }
 
@@ -435,15 +438,15 @@ export class BatchPublisher {
     }
   }
 
-  private armShortTimer(interval: number): void {
+  private [armShortTimer](interval: number): void {
     // Reentrant registrations can reach the host in either order.
     const batch = this.chunks;
-    const group = (this.shortTimers ??= { handles: new Set(), fired: false });
+    const group = (this[shortTimerGroup] ??= { handles: new Set(), fired: false });
     let handle: ReturnType<typeof setTimeout> | undefined;
     let delivered = false;
     handle = setTimeout(() => {
       delivered = true;
-      if (this.shortTimers !== group || group.fired) {
+      if (this[shortTimerGroup] !== group || group.fired) {
         return;
       }
       group.fired = true;
@@ -459,7 +462,7 @@ export class BatchPublisher {
       );
     }, interval);
     if (!delivered) {
-      if (this.shortTimers === group && !group.fired) {
+      if (this[shortTimerGroup] === group && !group.fired) {
         group.handles.add(handle);
       } else {
         clearTimeout(handle);
@@ -537,14 +540,14 @@ export class BatchPublisher {
   }
 
   private clearTimer(): void {
-    const group = this.shortTimers;
+    const group = this[shortTimerGroup];
     if (group) {
       for (const handle of group.handles) {
         clearTimeout(handle);
         group.handles.delete(handle);
       }
-      if (this.shortTimers === group) {
-        this.shortTimers = undefined;
+      if (this[shortTimerGroup] === group) {
+        this[shortTimerGroup] = undefined;
       }
       return;
     }

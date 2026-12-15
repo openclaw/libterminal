@@ -516,6 +516,34 @@ describe("BatchPublisher", () => {
     },
   );
 
+  it("preserves subclass members and the flush receiver when arming a short timer", async () => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const receivers: BatchPublisher[] = [];
+    class Publisher extends BatchPublisher {
+      shortTimers = 0;
+      armShortTimer() {
+        this.shortTimers++;
+      }
+      override async flush(): Promise<void> {
+        receivers.push(this);
+        await super.flush();
+      }
+    }
+    const publisher = new Proxy(new Publisher(sink, { flushIntervalMs: 1 }), {});
+    try {
+      publisher.write(Uint8Array.of(3));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(3));
+      expect(publisher.shortTimers).toBe(0);
+      expect(receivers).toHaveLength(1);
+      expect(receivers[0]).toBe(publisher);
+    } finally {
+      await publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("flushes on the first timer wake after a long deadline has passed", async () => {
     vi.useFakeTimers();
     const now = vi.spyOn(performance, "now").mockReturnValue(500);
