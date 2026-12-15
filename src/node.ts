@@ -369,9 +369,10 @@ export async function attachLocalStdio(
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
       if (acceptingInput && !interrupted.aborted) {
-        const write = terminal.write?.bind(terminal);
-        if (acceptingInput && !interrupted.aborted) {
-          await write?.(bytes);
+        // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply retains the receiver after the interruption check.
+        const write = terminal.write;
+        if (write != null && acceptingInput && !interrupted.aborted) {
+          await Reflect.apply(write, terminal, [bytes]);
         }
       }
     });
@@ -385,17 +386,18 @@ export async function attachLocalStdio(
     if (interrupted.aborted) {
       return;
     }
-    const resizeTerminal = terminal.resize?.bind(terminal);
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply retains the receiver after the interruption check.
+    const resizeTerminal = terminal.resize;
     if (interrupted.aborted) {
       return;
     }
-    await resizeTerminal?.(size);
+    await (resizeTerminal == null ? undefined : Reflect.apply(resizeTerminal, terminal, [size]));
     if (interrupted.aborted) {
       return;
     }
     const onResize = options?.onResize;
-    if (!interrupted.aborted) {
-      onResize?.call(options, size);
+    if (onResize != null && !interrupted.aborted) {
+      Reflect.apply(onResize, options, [size]);
     }
   };
   let pendingResize = Promise.resolve();

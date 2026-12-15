@@ -435,6 +435,47 @@ describe("attachLocalStdio", () => {
     stdout.destroy();
   });
 
+  it("invokes captured stdio methods with their original receivers", async () => {
+    const terminal = createFakeTerminalDuplex();
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const receivers: unknown[] = [];
+    terminal.resize = Object.assign(
+      async function (this: unknown) {
+        receivers.push(this);
+        stdin.emit("data", Buffer.of(1));
+        terminal.endOutput();
+      },
+      { bind: 0, call: 0 },
+    );
+    terminal.write = Object.assign(
+      async function (this: unknown) {
+        receivers.push(this);
+      },
+      { bind: 0, call: 0 },
+    );
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      onResize: Object.assign(
+        function (this: unknown) {
+          receivers.push(this);
+        },
+        { bind: 0, call: 0 },
+      ),
+    };
+    try {
+      await attachLocalStdio(terminal, options);
+      expect(receivers).toHaveLength(3);
+      expect(receivers[0]).toBe(terminal);
+      expect(receivers[1]).toBe(terminal);
+      expect(receivers[2]).toBe(options);
+    } finally {
+      stdin.destroy();
+      stdout.destroy();
+    }
+  });
+
   it.each(["columns", "resize", "onResize"] as const)(
     "rechecks stdio interruption after reading %s",
     async (field) => {
