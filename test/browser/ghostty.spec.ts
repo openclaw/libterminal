@@ -13,6 +13,39 @@ declare global {
   }
 }
 
+test("resolves a relative WASM URL against the document base at call time", async ({ page }) => {
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.search === "?base-test") {
+      fetched.push(url.pathname);
+    }
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
+  const distinct = await page.evaluate(async () => {
+    const moduleUrl = "/dist/browser.js";
+    const { loadGhosttyRuntime } = (await import(
+      moduleUrl
+    )) as typeof import("../../src/browser.js");
+    const base = document.createElement("base");
+    base.href = "/";
+    document.head.prepend(base);
+    try {
+      const wasmUrl = "vendor/ghostty-vt.wasm?base-test";
+      const first = loadGhosttyRuntime({ wasmUrl });
+      base.href = "/worker/";
+      const second = loadGhosttyRuntime({ wasmUrl });
+      const [a, b] = await Promise.all([first, second]);
+      return a !== b;
+    } finally {
+      base.remove();
+    }
+  });
+  expect(distinct).toBe(true);
+  expect(fetched.toSorted()).toEqual(["/vendor/ghostty-vt.wasm", "/worker/vendor/ghostty-vt.wasm"]);
+});
+
 for (const assets of ["node", "worker"]) {
   test(`${assets} assets dispose a terminal cancelled during startup`, async ({ page }) => {
     await page.goto(`/?assets=${assets}`);

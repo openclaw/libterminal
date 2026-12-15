@@ -1,8 +1,12 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { loadGhosttyRuntime } from "../src/browser.js";
 
 const load = vi.hoisted(() => vi.fn(async (url?: string) => ({ url })));
 vi.mock("ghostty-web", () => ({ Ghostty: { load }, Terminal: vi.fn(), FitAddon: vi.fn() }));
+
+beforeEach(() => {
+  load.mockClear();
+});
 
 it("caches each explicit WASM URL independently of the default runtime", async () => {
   const [first, same, explicit] = await Promise.all([

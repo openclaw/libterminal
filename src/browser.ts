@@ -72,7 +72,16 @@ export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promi
   if (options?.module) {
     return loadRuntimeFromModule(options.module, options.wasmUrl);
   }
-  const cacheKey = options?.wasmUrl;
+  let cacheKey = options?.wasmUrl;
+  if (cacheKey && typeof document !== "undefined") {
+    try {
+      cacheKey = new URL(cacheKey, document.baseURI).href;
+    } catch (cause) {
+      throw new LibterminalError("ghostty_unavailable", "failed to resolve Ghostty WASM URL", {
+        cause,
+      });
+    }
+  }
   let runtime = runtimeCache.get(cacheKey);
   if (!runtime) {
     runtime = import("ghostty-web").then((module) => loadRuntimeFromModule(module, cacheKey));
