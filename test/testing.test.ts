@@ -86,6 +86,21 @@ describe("testing helpers", () => {
     expect(terminal.closeReasons).toEqual(["done"]);
   });
 
+  it("rejects invalid timer deadlines before changing clock state", () => {
+    const clock = new ManualClock();
+    const events: number[] = [];
+    const record = () => events.push(clock.now());
+    for (const delay of [NaN, Infinity, -Infinity]) {
+      expect(() => clock.setTimeout(record, delay)).toThrow(RangeError);
+    }
+    clock.setTimeout(record, -1);
+    clock.advanceBy(Number.MAX_VALUE);
+    expect(events).toEqual([0]);
+    expect(() => clock.setTimeout(record, Number.MAX_VALUE)).toThrow(RangeError);
+    expect(() => clock.advanceBy(Number.MAX_VALUE)).toThrow(RangeError);
+    expect(clock.now()).toBe(Number.MAX_VALUE);
+  });
+
   it("keeps time monotonic when a callback advances the clock", () => {
     const clock = new ManualClock();
     const observed: number[] = [];

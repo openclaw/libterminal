@@ -121,8 +121,12 @@ export class ManualClock {
   }
 
   setTimeout(callback: () => void, delayMs: number): number {
+    const at = this.currentTime + Math.max(0, delayMs);
+    if (!Number.isFinite(delayMs) || !Number.isFinite(at)) {
+      throw new RangeError("timer deadline must be finite");
+    }
     const id = this.nextId++;
-    this.tasks.set(id, { at: this.currentTime + Math.max(0, delayMs), callback });
+    this.tasks.set(id, { at, callback });
     return id;
   }
 
@@ -135,6 +139,9 @@ export class ManualClock {
       throw new RangeError("durationMs must be a non-negative finite number");
     }
     const target = this.currentTime + durationMs;
+    if (!Number.isFinite(target)) {
+      throw new RangeError("clock target must be finite");
+    }
     for (;;) {
       const next = this.nextTask(target);
       if (!next) {
