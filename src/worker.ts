@@ -299,7 +299,9 @@ export function bridgeWebSockets(
       const failures: unknown[] = [];
       for (const socket of [left, right]) {
         try {
-          if (!(socket.readyState >= WEB_SOCKET_CLOSED)) peers.push(socket);
+          if (!(socket.readyState >= WEB_SOCKET_CLOSED)) {
+            peers.push(socket);
+          }
         } catch (error) {
           failures.push(error);
         }
@@ -439,7 +441,9 @@ function closeSockets(
       failures.push(error);
     }
   }
-  if (failures.length > 0) throw failures[0];
+  if (failures.length > 0) {
+    throw failures[0];
+  }
 }
 
 function canClose(socket: WebSocketLike): boolean {

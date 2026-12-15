@@ -374,7 +374,9 @@ describe("bridgeWebSockets", () => {
       let reads = 0;
       Object.defineProperty(closed, "readyState", {
         get() {
-          if (reads++ === 0) return 3;
+          if (reads++ === 0) {
+            return 3;
+          }
           throw failure;
         },
       });
@@ -401,7 +403,9 @@ describe("bridgeWebSockets", () => {
       Object.defineProperty(socket, "readyState", {
         get() {
           reads.push(side);
-          if (reads.length === 1) return 3;
+          if (reads.length === 1) {
+            return 3;
+          }
           throw side === "left" ? undefined : "right failure";
         },
       });
