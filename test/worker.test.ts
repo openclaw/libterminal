@@ -407,6 +407,22 @@ describe("Worker message helpers", () => {
     },
   );
 
+  it("rejects an out-of-bounds view and accepts an empty in-bounds view", async () => {
+    const ResizableBuffer: new (size: number, opts: { maxByteLength: number }) => ArrayBuffer =
+      ArrayBuffer;
+    const backing = new ResizableBuffer(8, { maxByteLength: 16 });
+    const invalid = new Uint8Array(backing, 4, 4);
+    const empty = new Uint8Array(backing, 0, 0);
+    if (!("resize" in backing) || typeof backing.resize !== "function") {
+      throw new Error("expected a resizable buffer");
+    }
+    backing.resize(2);
+    await expect(normalizeWebSocketMessageData(invalid)).rejects.toThrow(TypeError);
+    const result = await normalizeWebSocketMessageData(empty);
+    expect(result).toBeInstanceOf(ArrayBuffer);
+    expect((result as ArrayBuffer).byteLength).toBe(0);
+  });
+
   it("normalizes views without leaking unrelated backing-buffer bytes", async () => {
     const backing = Uint8Array.from([1, 2, 3, 4]);
     const normalized = await normalizeWebSocketMessageData(backing.subarray(1, 3));
