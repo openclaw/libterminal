@@ -285,6 +285,17 @@ export type BatchPublisherOptions = {
   onError?: (error: unknown) => void;
 };
 
+async function runPublisherAction(
+  action: () => Promise<void>,
+  onFailure: (error: unknown) => void,
+): Promise<void> {
+  try {
+    await action();
+  } catch (error) {
+    onFailure(error);
+  }
+}
+
 export class BatchPublisher {
   private readonly sink: (bytes: Uint8Array) => Promise<void>;
   private readonly maxBatchBytes: number;
@@ -319,7 +330,11 @@ export class BatchPublisher {
     if (!signal) {
       return;
     }
-    const abort = () => void this.#runAutomatic("stop");
+    const abort = () =>
+      void runPublisherAction(
+        () => this.stop(),
+        (error) => this.reportFailure(error),
+      );
     try {
       signal.addEventListener("abort", abort, { once: true });
       if (!this.stopped && signal.aborted) {
@@ -349,13 +364,19 @@ export class BatchPublisher {
     this.chunks.push(chunk);
     this.bytes += chunk.byteLength;
     if (this.bytes >= this.maxBatchBytes) {
-      void this.#runAutomatic("flush");
+      void runPublisherAction(
+        () => this.flush(),
+        (error) => this.reportFailure(error),
+      );
       return;
     }
     if (!this.timer) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
-        void this.#runAutomatic("flush");
+        void runPublisherAction(
+          () => this.flush(),
+          (error) => this.reportFailure(error),
+        );
       }, this.flushIntervalMs);
     }
   }
@@ -405,14 +426,6 @@ export class BatchPublisher {
       this.detachAbort();
     } finally {
       await (this.stopFlush ?? this.pending);
-    }
-  }
-
-  async #runAutomatic(method: "flush" | "stop"): Promise<void> {
-    try {
-      await this[method]();
-    } catch (error) {
-      this.reportFailure(error);
     }
   }
 

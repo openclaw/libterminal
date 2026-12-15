@@ -477,6 +477,29 @@ describe("BatchPublisher", () => {
     },
   );
 
+  it.each(["threshold", "timer"] as const)(
+    "flushes through a transparent proxy at the %s",
+    async (trigger) => {
+      vi.useFakeTimers();
+      try {
+        const sink = vi.fn(async (_batch: Uint8Array) => {});
+        const publisher = new Proxy(
+          new BatchPublisher(sink, {
+            maxBatchBytes: trigger === "threshold" ? 1 : 8,
+            flushIntervalMs: 5,
+          }),
+          {},
+        );
+        publisher.write(bytes("a"));
+        await vi.advanceTimersByTimeAsync(5);
+        expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("a"));
+        await publisher.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("keeps automatic flush and stop independent of unrelated subclass methods", async () => {
     const controller = new AbortController();
     const unrelated = vi.fn();
