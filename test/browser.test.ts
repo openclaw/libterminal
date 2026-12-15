@@ -264,6 +264,60 @@ describe("attachTerminalStream", () => {
     expect(returned).toHaveBeenCalledOnce();
   });
 
+  it.each(["done", "error"])("observes an already-settled %s read that aborts", async (outcome) => {
+    const controller = new AbortController();
+    const error = new Error("read failed");
+    const returned = vi.fn(async () => ({ done: true as const, value: undefined }));
+    const source = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          controller.abort();
+          return outcome === "error"
+            ? Promise.reject(error)
+            : Promise.resolve({ done: true as const, value: undefined });
+        },
+        return: returned,
+      }),
+    };
+    const attached = attachTerminalStream({ write: vi.fn() }, source, controller.signal);
+    if (outcome === "error") {
+      await expect(attached).rejects.toBe(error);
+      expect(returned).toHaveBeenCalledOnce();
+    } else {
+      await attached;
+      expect(returned).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps its abort listener ahead of listeners installed by the source", async () => {
+    const controller = new AbortController();
+    let resolveRead!: (value: IteratorResult<Uint8Array>) => void;
+    let pulls = 0;
+    const next = () => {
+      if (++pulls === 1) {
+        controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
+        return Promise.resolve({ done: false as const, value: Uint8Array.of(1) });
+      }
+      return new Promise<IteratorResult<Uint8Array>>((resolve) => {
+        resolveRead = resolve;
+      });
+    };
+    const returned = vi.fn(async () => ({ done: true as const, value: undefined }));
+    const attached = attachTerminalStream(
+      { write: vi.fn() },
+      { [Symbol.asyncIterator]: () => ({ next, return: returned }) },
+      controller.signal,
+    );
+    try {
+      await vi.waitFor(() => expect(pulls).toBe(2));
+      controller.abort();
+      await vi.waitFor(() => expect(returned).toHaveBeenCalledOnce());
+    } finally {
+      resolveRead({ done: true, value: undefined });
+      await attached;
+    }
+  });
+
   it("writes terminal byte chunks in order", async () => {
     const writes: string[] = [];
     await attachTerminalStream(
