@@ -525,6 +525,65 @@ describe("BatchPublisher", () => {
     expect(cleanup).toHaveBeenCalledWith("abort", install.mock.calls[0]?.[1]);
   });
 
+  it("flushes accepted bytes and rejects later writes when abort removal fails", async () => {
+    const { signal } = new AbortController();
+    const failure = new Error("removal failed");
+    const batches: string[] = [];
+    const publisher = new BatchPublisher(
+      async (batch) => {
+        batches.push(text([batch]));
+      },
+      { signal },
+    );
+    const remove = vi.spyOn(signal, "removeEventListener").mockImplementationOnce(() => {
+      publisher.write(bytes("during removal"));
+      throw failure;
+    });
+
+    publisher.write(bytes("accepted"));
+    await expect(publisher.stop()).rejects.toBe(failure);
+    expect(batches).toEqual(["accepted"]);
+    publisher.write(bytes("after stop"));
+    await publisher.stop();
+    expect(batches).toEqual(["accepted"]);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the accepted batch when abort removal reenters stop", async () => {
+    const { signal } = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const publisher = new BatchPublisher(
+      async () => {
+        started.resolve();
+        await finish.promise;
+      },
+      { signal },
+    );
+    let nested: Promise<void> | undefined;
+    let settled = false;
+    const remove = signal.removeEventListener.bind(signal);
+    const removal = vi.spyOn(signal, "removeEventListener").mockImplementationOnce((...args) => {
+      remove(...args);
+      nested = publisher.stop().then(() => {
+        settled = true;
+      });
+    });
+
+    publisher.write(bytes("accepted"));
+    const stopping = publisher.stop();
+    try {
+      await started.promise;
+      await Promise.resolve();
+      expect(nested).toBeDefined();
+      expect(settled).toBe(false);
+      expect(removal).toHaveBeenCalledOnce();
+    } finally {
+      finish.resolve();
+      await Promise.all([stopping, nested]);
+    }
+  });
+
   it("stops buffering after the sink fails", async () => {
     const errors: unknown[] = [];
     let rejectSink!: (error: unknown) => void;

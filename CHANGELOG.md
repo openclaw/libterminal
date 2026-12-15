@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Flush accepted publisher writes when abort listener removal fails, and let a later stop retry removal. Reentrant stops wait for the same pending writes.
+
 - Keep batch publisher cancellation attached to the signal checked during construction. Honor abort during listener installation and release partially installed listeners on failure.
 
 - Close an open WebSocket peer before releasing its listeners when the other socket is already closed at startup, even if rechecking that socket throws.

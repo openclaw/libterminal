@@ -376,13 +376,20 @@ export class BatchPublisher {
   }
 
   async stop(): Promise<void> {
-    this.detachAbort();
-    if (this.stopped) {
-      await this.pending;
-      return;
-    }
+    const alreadyStopped = this.stopped;
     this.stopped = true;
-    await this.flush();
+    // Publish the tail before listener removal can reenter stop().
+    let flushed: Promise<void>;
+    try {
+      flushed = alreadyStopped ? this.pending : this.flush();
+    } catch (error) {
+      flushed = Promise.reject(error);
+    }
+    try {
+      this.detachAbort();
+    } finally {
+      await flushed;
+    }
   }
 
   private reportFailure(error: unknown): void {
@@ -408,10 +415,19 @@ export class BatchPublisher {
   }
 
   private detachAbort(): void {
-    if (this.abortSignal && this.abortHandler) {
-      this.abortSignal.removeEventListener("abort", this.abortHandler);
+    const signal = this.abortSignal;
+    const handler = this.abortHandler;
+    if (!signal || !handler) {
+      return;
     }
     this.abortSignal = undefined;
     this.abortHandler = undefined;
+    try {
+      signal.removeEventListener("abort", handler);
+    } catch (error) {
+      this.abortSignal = signal;
+      this.abortHandler = handler;
+      throw error;
+    }
   }
 }
