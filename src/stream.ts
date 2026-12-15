@@ -391,29 +391,39 @@ export class BatchPublisher {
     // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
     const batch = this.chunks;
     let started: number;
+    const arm = (delay: number) => {
+      const previous = this.timer;
+      const next = setTimeout(checkDeadline, delay);
+      if (this.chunks !== batch || this.timer !== previous) {
+        clearTimeout(next);
+        return false;
+      }
+      this.timer = next;
+      return true;
+    };
     const checkDeadline = () => {
-      let remaining: number;
       try {
-        remaining = interval - (performance.now() - started);
+        const remaining = interval - (performance.now() - started);
+        // Reading an instrumented clock can flush this batch and start another.
+        if (this.chunks !== batch) {
+          return;
+        }
+        if (remaining <= 0) {
+          flush();
+        } else {
+          arm(Math.min(maxTimerDelay, Math.ceil(remaining)));
+        }
       } catch (error) {
         if (this.chunks === batch) {
           this.clearTimer();
-          this.reportFailure(error);
         }
-        return;
-      }
-      // Reading an instrumented clock can stop the publisher or start another batch.
-      if (this.chunks !== batch) {
-        return;
-      }
-      if (remaining <= 0) {
-        flush();
-      } else {
-        this.timer = setTimeout(checkDeadline, Math.min(maxTimerDelay, Math.ceil(remaining)));
+        this.reportFailure(error);
       }
     };
     // Give a reentrant stop or flush a handle it can cancel during the first clock read.
-    this.timer = setTimeout(checkDeadline, maxTimerDelay);
+    if (!arm(maxTimerDelay)) {
+      return;
+    }
     try {
       started = performance.now();
     } catch (error) {

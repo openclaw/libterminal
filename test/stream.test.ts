@@ -545,6 +545,39 @@ describe("BatchPublisher", () => {
     }
   });
 
+  it.each([false, true])(
+    "recovers from a failed long timer rearm, replacement %s",
+    async (replace) => {
+      vi.useFakeTimers();
+      const reason = new Error("rearm failed");
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const onError = vi.fn();
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648, onError });
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      try {
+        publisher.write(Uint8Array.of(1));
+        timer.mockImplementationOnce(() => {
+          if (replace) {
+            void publisher.flush();
+            publisher.write(Uint8Array.of(2));
+          }
+          throw reason;
+        });
+        await vi.advanceTimersToNextTimerAsync();
+        expect(onError).toHaveBeenCalledExactlyOnceWith(reason);
+        expect(vi.getTimerCount()).toBe(replace ? 1 : 0);
+        publisher.write(Uint8Array.of(3));
+        await vi.advanceTimersByTimeAsync(2_147_483_648);
+        const batches = sink.mock.calls.map(([chunk]) => [...chunk]);
+        expect(batches).toEqual(replace ? [[1], [2, 3]] : [[1, 3]]);
+        await publisher.stop();
+      } finally {
+        timer.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("cancels a rearmed long timer when the publisher stops", async () => {
     vi.useFakeTimers();
     const maxDelay = 2_147_483_647;
