@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Detach hub event listeners from sockets after peer closure or connection replacement.
+
 - Release the remaining browser renderer handles when a disposer throws and preserve startup failures during rollback.
 
 - Preserve OSC query and replay ordering when a color lookup synchronously observes more terminal output.

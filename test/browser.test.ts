@@ -415,6 +415,30 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["peer close", "replacement"])("releases socket listeners on %s", (action) => {
+    const first = new TestTerminalHubSocket();
+    const second = new TestTerminalHubSocket();
+    const sockets = [first, second];
+    const client = new TerminalHubClient({
+      url: "wss://terminal.example",
+      socketFactory: () => sockets.shift()!,
+    });
+    client.connect();
+    expect(first.listenerCount).toBe(4);
+    if (action === "peer close") {
+      first.emitClose();
+    } else {
+      first.readyState = 2;
+    }
+    client.connect();
+    expect(first.listenerCount).toBe(0);
+    expect(second.listenerCount).toBe(4);
+    first.emitClose();
+    expect(second.listenerCount).toBe(4);
+    client.close();
+    expect(second.listenerCount).toBe(0);
+  });
+
   it("drops an asynchronous frame converted after caller close", async () => {
     const socket = new TestTerminalHubSocket();
     vi.spyOn(socket, "close").mockImplementation(() => {
@@ -856,6 +880,10 @@ class TestTerminalHubSocket implements TerminalHubWebSocket {
   private readonly listeners: {
     [Type in keyof TestTerminalHubListeners]: Set<TestTerminalHubListeners[Type]>;
   } = { open: new Set(), message: new Set(), close: new Set(), error: new Set() };
+
+  get listenerCount(): number {
+    return Object.values(this.listeners).reduce((total, listeners) => total + listeners.size, 0);
+  }
 
   send(data: string | ArrayBuffer | ArrayBufferView | Blob): void {
     this.sent.push(data);

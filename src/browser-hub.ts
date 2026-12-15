@@ -49,6 +49,7 @@ const WEB_SOCKET_OPEN = 1;
 export class TerminalHubClient {
   private readonly options: TerminalHubClientOptions;
   private socket: TerminalHubWebSocket | undefined;
+  private detachSocket?: () => void;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByCaller = false;
 
@@ -74,6 +75,7 @@ export class TerminalHubClient {
       this.scheduleReconnect();
       return;
     }
+    this.detachSocket?.();
     this.socket = socket;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
@@ -83,10 +85,20 @@ export class TerminalHubClient {
         .catch((error: unknown) => this.reportError(error));
     };
     socket.binaryType = "arraybuffer";
-    socket.addEventListener("open", this.handleOpen(socket));
-    socket.addEventListener("message", this.handleMessage(socket, enqueueMessage));
-    socket.addEventListener("close", this.handleClose(socket));
-    socket.addEventListener("error", this.handleError(socket));
+    const open = this.handleOpen(socket);
+    const message = this.handleMessage(socket, enqueueMessage);
+    const close = this.handleClose(socket);
+    const error = this.handleError(socket);
+    this.detachSocket = () => {
+      socket.removeEventListener("open", open);
+      socket.removeEventListener("message", message);
+      socket.removeEventListener("close", close);
+      socket.removeEventListener("error", error);
+    };
+    socket.addEventListener("open", open);
+    socket.addEventListener("message", message);
+    socket.addEventListener("error", error);
+    socket.addEventListener("close", close);
   }
 
   send(params: {
@@ -157,6 +169,8 @@ export class TerminalHubClient {
       if (this.socket !== socket) {
         return;
       }
+      this.detachSocket?.();
+      this.detachSocket = undefined;
       this.socket = undefined;
       this.notify(() => this.options.onClose?.(event));
       this.scheduleReconnect();
