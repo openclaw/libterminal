@@ -477,13 +477,31 @@ describe("BatchPublisher", () => {
     },
   );
 
+  it("keeps automatic flush and stop independent of unrelated subclass methods", async () => {
+    const controller = new AbortController();
+    const unrelated = vi.fn();
+    class Publisher extends BatchPublisher {
+      runAutomatic() {
+        unrelated();
+      }
+    }
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new Publisher(sink, { maxBatchBytes: 1, signal: controller.signal });
+    publisher.write(bytes("a"));
+    controller.abort();
+    publisher.write(bytes("b"));
+    await publisher.stop();
+    expect(unrelated).not.toHaveBeenCalled();
+    expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("a"));
+  });
+
   it("observes a returned native promise without reading its catch property", async () => {
     const publisher = new BatchPublisher(async () => {}, { maxBatchBytes: 1 });
     const completed = Promise.resolve();
     const readCatch = vi.fn(() => {
       throw new Error("unexpected catch lookup");
     });
-    Object.defineProperty(completed, "catch", { get: readCatch });
+    void Object.defineProperty(completed, "catch", { get: readCatch });
     vi.spyOn(publisher, "flush").mockReturnValueOnce(completed);
     publisher.write(bytes("a"));
     await publisher.stop();

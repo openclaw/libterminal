@@ -319,7 +319,7 @@ export class BatchPublisher {
     if (!signal) {
       return;
     }
-    const abort = () => void this.runAutomatic("stop");
+    const abort = () => void this.#runAutomatic("stop");
     try {
       signal.addEventListener("abort", abort, { once: true });
       if (!this.stopped && signal.aborted) {
@@ -349,13 +349,13 @@ export class BatchPublisher {
     this.chunks.push(chunk);
     this.bytes += chunk.byteLength;
     if (this.bytes >= this.maxBatchBytes) {
-      void this.runAutomatic("flush");
+      void this.#runAutomatic("flush");
       return;
     }
     if (!this.timer) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
-        void this.runAutomatic("flush");
+        void this.#runAutomatic("flush");
       }, this.flushIntervalMs);
     }
   }
@@ -408,7 +408,7 @@ export class BatchPublisher {
     }
   }
 
-  private async runAutomatic(method: "flush" | "stop"): Promise<void> {
+  async #runAutomatic(method: "flush" | "stop"): Promise<void> {
     try {
       await this[method]();
     } catch (error) {
