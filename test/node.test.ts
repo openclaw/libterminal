@@ -238,6 +238,33 @@ describe("spawnLocalPty", () => {
 });
 
 describe("attachLocalStdio", () => {
+  it.each([1, 2, 3, 4, 5, 6])(
+    "starts no stdout write after abort at microtask %i",
+    async (delay) => {
+      const controller = new AbortController();
+      const stdout = new PassThrough();
+      const writes: boolean[] = [];
+      stdout.on("data", () => writes.push(controller.signal.aborted));
+      const next = vi.fn(async () => {
+        let tick = Promise.resolve();
+        for (let i = 1; i < delay; i++) {
+          tick = tick.then(() => {});
+        }
+        void tick.then(() => controller.abort());
+        return { done: false as const, value: Uint8Array.of(1) };
+      });
+      await attachLocalStdio(
+        { output: { [Symbol.asyncIterator]: () => ({ next }) }, close: async () => {} },
+        {
+          stdin: new PassThrough() as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          signal: controller.signal,
+        },
+      );
+      expect(writes).not.toContain(true);
+    },
+  );
+
   it.each(["iterator return", "initial resize", "queued resize"])(
     "awaits %s cleanup after a non-abort failure",
     async (phase) => {

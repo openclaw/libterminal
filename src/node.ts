@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, waitForAbort } from "./abort.js";
+import { abortedResult, AbortWaiter } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
@@ -242,14 +242,17 @@ export async function attachLocalStdio(
       failure.abort(firstFailure);
     }
   };
-  const waitForOperation = async <T>(operation: Promise<T>): Promise<T | typeof abortedResult> => {
-    const value = await waitForAbort(operation, interrupted);
-    if (value === abortedResult && firstFailure && interrupted.reason === firstFailure) {
+  const stopped = new AbortWaiter(interrupted);
+  const aborted = options?.signal && new AbortWaiter(options.signal);
+  const isInterrupted = () => {
+    if (firstFailure && interrupted.reason === firstFailure) {
       throw firstFailure.error;
     }
-    return value;
+    return interrupted.aborted;
   };
-  const waitForCleanup = <T>(operation: Promise<T>) => waitForAbort(operation, options?.signal);
+  const waitForOperation = <T>(operation: Promise<T>) => Promise.race([stopped.next(), operation]);
+  const waitForCleanup = <T>(operation: Promise<T>) =>
+    aborted ? Promise.race([aborted.next(), operation]) : operation;
   let acceptingInput = true;
   let pendingInput = Promise.resolve();
   const writeInput = (data: Buffer | string) => {
@@ -305,13 +308,14 @@ export async function attachLocalStdio(
   let pendingOutput: Promise<void> | undefined;
   try {
     pendingResize = resize();
-    if ((await waitForOperation(pendingResize)) === abortedResult) {
-      return;
-    }
-    for (;;) {
+    await waitForOperation(pendingResize);
+    while (!isInterrupted()) {
       const next = await waitForOperation(output.next());
       if (next === abortedResult || next.done) {
         outputCompleted = next !== abortedResult;
+        break;
+      }
+      if (isInterrupted()) {
         break;
       }
       pendingOutput = writeToStream(stdout, next.value);
@@ -320,6 +324,7 @@ export async function attachLocalStdio(
       }
       pendingOutput = undefined;
     }
+    isInterrupted();
   } finally {
     // Queued input must not outlive the attachment, even when an active write is still pending.
     acceptingInput = false;
@@ -350,6 +355,8 @@ export async function attachLocalStdio(
       }
       await waitForCleanup(pendingResize);
     } finally {
+      stopped.dispose();
+      aborted?.dispose();
       options?.signal?.removeEventListener("abort", abort);
       if (stdin.isTTY) {
         stdin.setRawMode(previousRaw);
