@@ -371,11 +371,15 @@ function combineAbortSignals(
       throw firstFailure.error;
     }
   };
-  if (first.aborted) {
-    abortFirst();
-  } else if (second.aborted) {
-    abortSecond();
-  } else {
+  const forwardCurrentAbort = () => {
+    if (first.aborted) {
+      abortFirst();
+    } else if (second.aborted) {
+      abortSecond();
+    }
+  };
+  forwardCurrentAbort();
+  if (!controller.signal.aborted) {
     try {
       for (const [signal, listener] of [
         [first, abortFirst],
@@ -383,6 +387,9 @@ function combineAbortSignals(
       ] as const) {
         removals.push(() => signal.removeEventListener("abort", listener));
         signal.addEventListener("abort", listener, { once: true });
+      }
+      if (!controller.signal.aborted) {
+        forwardCurrentAbort();
       }
     } catch (error) {
       try {

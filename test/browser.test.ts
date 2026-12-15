@@ -513,6 +513,43 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it.each(["caller", "disposal"] as const)(
+    "observes %s cancellation during attachment listener setup",
+    async (source) => {
+      const write = vi.fn();
+      class Terminal extends TestGhosttyTerminal {
+        write = write;
+      }
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      });
+      const caller = new AbortController();
+      if (source === "caller") {
+        const target: EventTarget = caller.signal;
+        const add = target.addEventListener.bind(target);
+        target.addEventListener = (...args) => {
+          caller.abort();
+          add(...args);
+        };
+      } else {
+        Object.defineProperty(caller.signal, "aborted", {
+          get() {
+            terminal.dispose();
+            return false;
+          },
+        });
+      }
+      try {
+        await terminal.attach(chunks("x"), caller.signal);
+        expect(write).not.toHaveBeenCalled();
+        expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+      } finally {
+        terminal.dispose();
+      }
+    },
+  );
+
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,
