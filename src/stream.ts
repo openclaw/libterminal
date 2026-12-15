@@ -290,6 +290,7 @@ export class BatchPublisher {
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: Promise<void> = Promise.resolve();
+  private stopFlush?: Promise<void>;
   private failureReported = false;
   private stopped = false;
   private abortSignal?: AbortSignal;
@@ -380,19 +381,25 @@ export class BatchPublisher {
   }
 
   async stop(): Promise<void> {
-    const alreadyStopped = this.stopped;
-    this.stopped = true;
-    // Publish the tail before listener removal can reenter stop().
-    let flushed: Promise<void>;
-    try {
-      flushed = alreadyStopped ? this.pending : this.flush();
-    } catch (error) {
-      flushed = Promise.reject(error);
+    if (!this.stopped) {
+      this.stopped = true;
+      // An overridden flush or a listener remover may reenter stop().
+      let resolveFlush!: (result: Promise<void>) => void;
+      let rejectFlush!: (error: unknown) => void;
+      this.stopFlush = new Promise<void>((resolve, reject) => {
+        resolveFlush = resolve;
+        rejectFlush = reject;
+      });
+      try {
+        resolveFlush(this.flush());
+      } catch (error) {
+        rejectFlush(error);
+      }
     }
     try {
       this.detachAbort();
     } finally {
-      await flushed;
+      await (this.stopFlush ?? this.pending);
     }
   }
 

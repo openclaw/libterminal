@@ -590,6 +590,44 @@ describe("BatchPublisher", () => {
     }
   });
 
+  it("shares the first stop's flush when an override defers forwarding", async () => {
+    let resume!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    class DeferredPublisher extends BatchPublisher {
+      override async flush() {
+        await barrier;
+        await super.flush();
+      }
+    }
+    const { signal } = new AbortController();
+    const sink = vi.fn(async () => {});
+    const publisher = new DeferredPublisher(sink, { signal });
+    let nested: Promise<void> | undefined;
+    let settled = false;
+    const remove = signal.removeEventListener.bind(signal);
+    vi.spyOn(signal, "removeEventListener").mockImplementationOnce((...args) => {
+      remove(...args);
+      nested = publisher.stop().then(() => {
+        settled = true;
+      });
+    });
+
+    publisher.write(bytes("accepted"));
+    const stopping = publisher.stop();
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(nested).toBeDefined();
+      expect(settled).toBe(false);
+      expect(sink).not.toHaveBeenCalled();
+    } finally {
+      resume();
+      await Promise.all([nested, stopping]);
+    }
+    expect(sink).toHaveBeenCalledOnce();
+  });
+
   it("stops buffering after the sink fails", async () => {
     const errors: unknown[] = [];
     let rejectSink!: (error: unknown) => void;
