@@ -558,6 +558,42 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["close", "message", "old remover"] as const)(
+    "delivers a caller close during replacement %s registration",
+    (slot) => {
+      const old = new TestTerminalHubSocket();
+      const socket = new TestTerminalHubSocket();
+      const sockets = [old, socket];
+      const onClose = vi.fn();
+      const client = new TerminalHubClient({
+        url: "ws://example.test",
+        socketFactory: () => sockets.shift()!,
+        onClose,
+      });
+      client.connect();
+      old.readyState = 2;
+      if (slot === "old remover") {
+        const remove = old.removeEventListener.bind(old);
+        old.removeEventListener = (type, listener) => {
+          remove(type, listener);
+          client.close(1000, "during setup");
+        };
+      } else {
+        const add = socket.addEventListener.bind(socket);
+        socket.addEventListener = (type, listener) => {
+          if (type === slot) {
+            client.close(1000, "during setup");
+          }
+          add(type, listener);
+        };
+      }
+      client.connect();
+      expect(onClose).toHaveBeenCalledExactlyOnceWith({ code: 1000, reason: "during setup" });
+      expect(socket.listenerCount).toBe(0);
+      expect(client.isOpen).toBe(false);
+    },
+  );
+
   it.each(["open", "message", "error", "close"] as const)(
     "retires a socket when registering its %s listener fails",
     (slot) => {

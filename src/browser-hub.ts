@@ -51,6 +51,7 @@ export class TerminalHubClient {
   private readonly options: TerminalHubClientOptions;
   private socket: TerminalHubWebSocket | undefined;
   private detachSocket?: () => void;
+  private deferClose?: (code: number, reason: string) => void;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByCaller = false;
 
@@ -82,7 +83,10 @@ export class TerminalHubClient {
     const isCurrent = () => this.detachSocket === detach;
     this.socket = socket;
     this.detachSocket = detach;
-    previous?.();
+    let pendingClose: { code: number; reason: string } | undefined;
+    this.deferClose = (code, reason) => {
+      pendingClose ??= { code, reason };
+    };
     const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
@@ -96,14 +100,25 @@ export class TerminalHubClient {
         });
     };
     try {
+      try {
+        listeners.add(socket, "close", this.handleClose(isCurrent));
+      } finally {
+        if (isCurrent()) {
+          this.deferClose = undefined;
+        }
+        previous?.();
+      }
       if (!isCurrent()) {
+        return;
+      }
+      if (pendingClose) {
+        this.close(pendingClose.code, pendingClose.reason);
         return;
       }
       socket.binaryType = "arraybuffer";
       listeners.add(socket, "open", this.handleOpen(acceptsMessages));
       listeners.add(socket, "message", this.handleMessage(acceptsMessages, enqueueMessage));
       listeners.add(socket, "error", this.handleError(isCurrent));
-      listeners.add(socket, "close", this.handleClose(isCurrent));
     } catch (error) {
       if (isCurrent()) {
         this.socket = undefined;
@@ -138,6 +153,10 @@ export class TerminalHubClient {
   close(code = 1000, reason = "terminal hub closed"): void {
     this.closedByCaller = true;
     this.clearReconnectTimer();
+    if (this.deferClose) {
+      this.deferClose(code, reason);
+      return;
+    }
     const socket = this.socket;
     if (!socket || socket.readyState >= WEB_SOCKET_CLOSING) {
       return;
@@ -186,6 +205,7 @@ export class TerminalHubClient {
         return;
       }
       const detach = this.detachSocket;
+      this.deferClose = undefined;
       this.detachSocket = undefined;
       this.socket = undefined;
       detach?.();

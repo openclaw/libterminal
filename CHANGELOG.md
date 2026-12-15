@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve hub close events when a socket is retired during listener setup.
+
 - Ignore message capture outcomes from a retired WebSocket bridge.
 
 - Suppress queued stdin writes and resize notifications after a stdio attachment observes a stream error.
