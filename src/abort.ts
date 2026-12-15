@@ -1,19 +1,25 @@
 export const abortedResult = Symbol("aborted");
 
-export function abortPromise(
+export async function waitForAbort<T>(
+  operation: T | Promise<T>,
   signal?: AbortSignal,
-): { promise: Promise<typeof abortedResult>; dispose(): void } | undefined {
+): Promise<T | typeof abortedResult> {
   if (!signal) {
-    return undefined;
+    return operation;
   }
-  if (signal.aborted) {
-    return { promise: Promise.resolve(abortedResult), dispose: () => undefined };
-  }
-  let resolveAbort!: (value: typeof abortedResult) => void;
-  const promise = new Promise<typeof abortedResult>((resolve) => {
-    resolveAbort = resolve;
+  let abort!: () => void;
+  // Scope the pending promise to this operation so settled reads can be collected.
+  const aborted = new Promise<typeof abortedResult>((resolve) => {
+    abort = () => resolve(abortedResult);
+    if (signal.aborted) {
+      abort();
+    } else {
+      signal.addEventListener("abort", abort, { once: true });
+    }
   });
-  const abort = () => resolveAbort(abortedResult);
-  signal.addEventListener("abort", abort, { once: true });
-  return { promise, dispose: () => signal.removeEventListener("abort", abort) };
+  try {
+    return await Promise.race([aborted, operation]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }

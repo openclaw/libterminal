@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Bound cancellation and failure handlers during long-running terminal stream and stdio attachments.
+
 - Close the Worker bridge and report capture failures when a transport delivers a detached buffer.
 
 - Deliver WebSocket ArrayBuffers from other JavaScript realms as owned binary messages in the browser hub and Worker bridge.

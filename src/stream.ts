@@ -1,4 +1,4 @@
-import { abortedResult, abortPromise } from "./abort.js";
+import { abortedResult, waitForAbort } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { concatenateBytes } from "./bytes.js";
 import { LibterminalError } from "./index.js";
@@ -13,16 +13,13 @@ export async function attachTerminalStream(
   signal?: AbortSignal,
 ): Promise<void> {
   const iterator = source[Symbol.asyncIterator]();
-  const aborted = abortPromise(signal);
   let completed = false;
   try {
     for (;;) {
       if (signal?.aborted) {
         return;
       }
-      const result = aborted
-        ? await Promise.race([iterator.next(), aborted.promise])
-        : await iterator.next();
+      const result = signal ? await waitForAbort(iterator.next(), signal) : await iterator.next();
       if (result === abortedResult || result.done) {
         completed = result !== abortedResult;
         return;
@@ -36,16 +33,11 @@ export async function attachTerminalStream(
     if (!completed) {
       try {
         const returned = iterator.return?.();
-        if (aborted) {
-          await Promise.race([aborted.promise, returned]);
-        } else {
-          await returned;
-        }
+        await waitForAbort(returned, signal);
       } catch {
         // Incomplete streams have already failed or been aborted; preserve that outcome.
       }
     }
-    aborted?.dispose();
   }
 }
 

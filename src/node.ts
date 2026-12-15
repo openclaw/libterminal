@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, abortPromise } from "./abort.js";
+import { abortedResult, waitForAbort } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
@@ -229,20 +229,25 @@ export async function attachLocalStdio(
   const stdin = options?.stdin ?? process.stdin;
   const stdout = options?.stdout ?? process.stdout;
   const output = terminal.output[Symbol.asyncIterator]();
-  const aborted = abortPromise(options?.signal);
   const previousRaw = stdin.isTTY ? stdin.isRaw : false;
   const previousFlowing = stdin.readableFlowing;
-  let rejectFailure!: (error: unknown) => void;
-  const failure = new Promise<never>((_, reject) => {
-    rejectFailure = reject;
-  });
-  void failure.catch(noop);
-  const waitForOperation = <T>(operation: Promise<T>): Promise<T | typeof abortedResult> =>
-    aborted
-      ? Promise.race([aborted.promise, operation, failure])
-      : Promise.race([operation, failure]);
-  const waitForCleanup = <T>(operation: Promise<T>): Promise<T | typeof abortedResult> =>
-    aborted ? Promise.race([aborted.promise, operation]) : operation;
+  const failure = new AbortController();
+  const interrupted = options?.signal
+    ? AbortSignal.any([options.signal, failure.signal])
+    : failure.signal;
+  const rejectFailure = (error: unknown) => failure.abort({ error });
+  const waitForOperation = async <T>(operation: Promise<T>): Promise<T | typeof abortedResult> => {
+    const value = await waitForAbort(operation, interrupted);
+    if (
+      value === abortedResult &&
+      failure.signal.aborted &&
+      interrupted.reason === failure.signal.reason
+    ) {
+      throw (failure.signal.reason as { error: unknown }).error;
+    }
+    return value;
+  };
+  const waitForCleanup = <T>(operation: Promise<T>) => waitForAbort(operation, options?.signal);
   let acceptingInput = true;
   let pendingInput = Promise.resolve();
   const writeInput = (data: Buffer | string) => {
@@ -343,7 +348,6 @@ export async function attachLocalStdio(
       }
       await waitForCleanup(pendingResize);
     } finally {
-      aborted?.dispose();
       options?.signal?.removeEventListener("abort", abort);
       if (stdin.isTTY) {
         stdin.setRawMode(previousRaw);
