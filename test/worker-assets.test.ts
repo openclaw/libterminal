@@ -95,6 +95,22 @@ describe("Worker Ghostty assets", () => {
     expect(response?.statusText).toBe("Accepted");
   });
 
+  it("preserves the order of Worker-specific response options", () => {
+    let status = 201;
+    const init = {
+      get status() {
+        return status;
+      },
+      get encodeBody() {
+        status = 503;
+        return "automatic";
+      },
+    };
+    const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init);
+    expect(response?.status).toBe(201);
+    expect(status).toBe(503);
+  });
+
   it("reads caller headers once before the other response options", () => {
     const reads: string[] = [];
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {
