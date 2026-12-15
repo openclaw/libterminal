@@ -259,16 +259,16 @@ export function bridgeWebSockets(
     if (stopped) {
       return;
     }
-    closePeer(event, right, sanitizeReason);
     stop();
+    closePeer(event, right, sanitizeReason);
   }
 
   function onRightClose(event: WebSocketCloseEventLike): void {
     if (stopped) {
       return;
     }
-    closePeer(event, left, sanitizeReason);
     stop();
+    closePeer(event, left, sanitizeReason);
   }
 
   function onLeftError(): void {

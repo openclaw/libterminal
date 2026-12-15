@@ -183,6 +183,41 @@ describe("bridgeWebSockets", () => {
     }
   });
 
+  it.each(["left", "right"])("retires the bridge before forwarding a %s close", async (side) => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const [source, peer] = side === "left" ? [left, right] : [right, left];
+    const bridge = bridgeWebSockets(left, right);
+    const close = peer.close.bind(peer);
+    const reasons: Array<string | undefined> = [];
+    peer.close = (code, reason) => {
+      reasons.push(reason);
+      if (reasons.length === 1) {
+        source.emitClose(1000, "late");
+      }
+      close(code, reason);
+    };
+
+    source.emitClose(1001, "first");
+    await bridge.completed;
+    expect(reasons).toEqual(["first"]);
+    expect(peer.closed).toEqual({ code: 1001, reason: "first" });
+  });
+
+  it("settles completion when reading peer readiness during a close throws", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const bridge = bridgeWebSockets(left, right);
+    const failure = new Error("readiness unavailable");
+    Object.defineProperty(right, "readyState", {
+      get() {
+        throw failure;
+      },
+    });
+    expect(() => left.emitClose()).toThrow(failure);
+    await bridge.completed;
+  });
+
   it("closes the open peer when the other socket is already closed", async () => {
     const left = new FakeWebSocket();
     left.readyState = 3;
