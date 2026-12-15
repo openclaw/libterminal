@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Ignore delayed frame conversions and errors from retired hub connections when a transport object is reused.
+
 - Detach hub event listeners from sockets after peer closure or connection replacement.
 
 - Release the remaining browser renderer handles when a disposer throws and preserve startup failures during rollback.

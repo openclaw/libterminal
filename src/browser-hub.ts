@@ -77,19 +77,26 @@ export class TerminalHubClient {
     }
     this.detachSocket?.();
     this.socket = socket;
+    let retired = false;
+    const acceptsMessages = () => !retired && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
       messageQueue = messageQueue
         .catch(noop)
         .then(task)
-        .catch((error: unknown) => this.reportError(error));
+        .catch((error: unknown) => {
+          if (acceptsMessages()) {
+            this.reportError(error);
+          }
+        });
     };
     socket.binaryType = "arraybuffer";
     const open = this.handleOpen(socket);
-    const message = this.handleMessage(socket, enqueueMessage);
+    const message = this.handleMessage(acceptsMessages, enqueueMessage);
     const close = this.handleClose(socket);
     const error = this.handleError(socket);
     this.detachSocket = () => {
+      retired = true;
       socket.removeEventListener("open", open);
       socket.removeEventListener("message", message);
       socket.removeEventListener("close", close);
@@ -140,22 +147,22 @@ export class TerminalHubClient {
   }
 
   private handleMessage(
-    socket: TerminalHubWebSocket,
+    acceptsMessages: () => boolean,
     enqueueMessage: (task: () => Promise<void>) => void,
   ): (event: { data: unknown }) => void {
     return (event) => {
-      if (this.socket !== socket || this.closedByCaller) {
+      if (!acceptsMessages()) {
         return;
       }
       const bytes = terminalFrameBytes(event.data);
       // Capture mutable bytes now and handle conversion failures while delivery is queued.
       void bytes.catch(noop);
       enqueueMessage(async () => {
-        if (this.socket !== socket || this.closedByCaller) {
+        if (!acceptsMessages()) {
           return;
         }
         const frame = tryDecodeTerminalFrame(await bytes, this.options.frameLimits);
-        if (frame && this.socket === socket && !this.closedByCaller) {
+        if (frame && acceptsMessages()) {
           this.notify(() => this.options.onFrame?.(frame));
         }
       });

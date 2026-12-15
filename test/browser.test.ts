@@ -714,6 +714,40 @@ describe("TerminalHubClient", () => {
     },
   );
 
+  it.each(["frame", "error"])(
+    "ignores delayed %s from a reused socket's previous connection",
+    async (outcome) => {
+      const socket = new TestTerminalHubSocket();
+      const onFrame = vi.fn();
+      const onError = vi.fn();
+      const client = new TerminalHubClient({
+        url: "wss://terminal.example",
+        socketFactory: () => socket,
+        onFrame,
+        onError,
+      });
+      let finish!: () => void;
+      const slow = new Promise<ArrayBuffer>((resolve, reject) => {
+        finish = () =>
+          outcome === "frame"
+            ? resolve(ownedArrayBuffer(encodeTerminalFrame({ type: TerminalMessageType.Output })))
+            : reject(new Error("retired"));
+      });
+      client.connect();
+      socket.open();
+      socket.receive({ arrayBuffer: () => slow });
+      await setImmediate();
+      socket.emitClose();
+      client.connect();
+      socket.open();
+      finish();
+      await setImmediate();
+      expect(onFrame).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+      client.close();
+    },
+  );
+
   it("does not let a stalled prior socket block frames after reconnecting", async () => {
     const sockets: TestTerminalHubSocket[] = [];
     const frames: string[] = [];
