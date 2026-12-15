@@ -294,19 +294,24 @@ export async function attachLocalStdio(
     stdout.off("close", releasePendingOutputError);
   }
 
-  if (stdin.isTTY) {
-    stdin.setRawMode(true);
-    stdin.resume();
-  }
-  stdin.on("data", writeInput);
-  stdin.on("error", rejectFailure);
-  stdout.on("resize", handleResize);
-  stdout.on("error", handleStdoutError);
-  options?.signal?.addEventListener("abort", abort, { once: true });
-
+  let rawModeSet = false;
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
+    if (options?.signal?.aborted) {
+      abort();
+      return;
+    }
+    options?.signal?.addEventListener("abort", abort, { once: true });
+    if (stdin.isTTY) {
+      stdin.setRawMode(true);
+      rawModeSet = true;
+      stdin.resume();
+    }
+    stdin.on("data", writeInput);
+    stdin.on("error", rejectFailure);
+    stdout.on("resize", handleResize);
+    stdout.on("error", handleStdoutError);
     pendingResize = resize();
     await waitForOperation(pendingResize);
     while (!isInterrupted()) {
@@ -358,7 +363,7 @@ export async function attachLocalStdio(
       stopped.dispose();
       aborted?.dispose();
       options?.signal?.removeEventListener("abort", abort);
-      if (stdin.isTTY) {
+      if (rawModeSet || (stdin.isTTY && stdin.isRaw !== previousRaw)) {
         stdin.setRawMode(previousRaw);
       }
       if (previousFlowing !== true) {

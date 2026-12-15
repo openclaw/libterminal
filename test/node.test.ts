@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import fs from "node:fs/promises";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -1009,6 +1009,52 @@ describe("attachLocalStdio", () => {
     ).rejects.toThrow("return failed");
     expect(rawModes).toEqual([true, false]);
     expect(removed).toEqual(["stdin:data", "stdin:error", "stdout:resize"]);
+  });
+
+  it.each(["raw mode", "resume", "listener"])("rolls back failed %s setup", async (step) => {
+    const signal = new AbortController().signal;
+    const failure = new Error("setup failed");
+    const rawModes: boolean[] = [];
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(raw: boolean) {
+        this.isRaw = raw;
+        rawModes.push(raw);
+        if (step === "raw mode" && raw) {
+          throw failure;
+        }
+      },
+    });
+    const stdout = new PassThrough();
+    if (step === "resume") {
+      vi.spyOn(stdin, "resume").mockImplementation(() => {
+        throw failure;
+      });
+    } else if (step === "listener") {
+      stdout.on("newListener", () => {
+        throw failure;
+      });
+    }
+    const returned = vi.fn(async () => ({ done: true as const, value: undefined }));
+    await expect(
+      attachLocalStdio(
+        {
+          output: { [Symbol.asyncIterator]: () => ({ next: vi.fn(), return: returned }) },
+          close: async () => {},
+        },
+        {
+          signal,
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+        },
+      ),
+    ).rejects.toBe(failure);
+    expect(rawModes).toEqual([true, false]);
+    expect(returned).toHaveBeenCalledOnce();
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("error")).toBe(0);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
   });
 
   it("restores stdio when the initial resize fails", async () => {

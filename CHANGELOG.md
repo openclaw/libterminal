@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Restore raw mode, release the output iterator, and remove listeners after partial stdio setup failures.
+
 - Stop pulling terminal output and starting stdout writes as soon as a stdio attachment is interrupted.
 
 - Keep the manual test clock monotonic when a timer callback advances it recursively.
