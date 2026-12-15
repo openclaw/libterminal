@@ -6,14 +6,31 @@ const elementCount: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescr
   typedArray,
   "length",
 )!;
-const backingBuffer: TypedPropertyDescriptor<ArrayBufferLike> = Object.getOwnPropertyDescriptor(
-  typedArray,
-  "buffer",
-)!;
-const byteOffset: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
-  typedArray,
-  "byteOffset",
-)!;
+function viewFields(proto: object): {
+  buffer: TypedPropertyDescriptor<ArrayBufferLike>;
+  byteOffset: TypedPropertyDescriptor<number>;
+  byteLength: TypedPropertyDescriptor<number>;
+} {
+  return {
+    buffer: Object.getOwnPropertyDescriptor(proto, "buffer")!,
+    byteOffset: Object.getOwnPropertyDescriptor(proto, "byteOffset")!,
+    byteLength: Object.getOwnPropertyDescriptor(proto, "byteLength")!,
+  };
+}
+
+const typedFields = viewFields(typedArray);
+const dataViewFields = viewFields(DataView.prototype);
+const typedName = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag)!;
+
+export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
+  // The intrinsic returns undefined for DataView, including views from another realm.
+  const fields = typedName.get!.call(view) === undefined ? dataViewFields : typedFields;
+  const buffer = fields.buffer.get!.call(view);
+  const offset = fields.byteOffset.get!.call(view);
+  const length = fields.byteLength.get!.call(view);
+  return new Uint8Array(new Uint8Array(buffer, offset, length));
+}
+
 export function byteCount(bytes: Uint8Array): number {
   return elementCount.get!.call(bytes);
 }
@@ -23,7 +40,11 @@ export function fixedByteView(bytes: Uint8Array, length: number): Uint8Array {
   if (length === 0) {
     Uint8Array.prototype.values.call(bytes);
   }
-  return new Uint8Array(backingBuffer.get!.call(bytes), byteOffset.get!.call(bytes), length);
+  return new Uint8Array(
+    typedFields.buffer.get!.call(bytes),
+    typedFields.byteOffset.get!.call(bytes),
+    length,
+  );
 }
 
 export function copyByteSuffix(bytes: Uint8Array, length: number, capacity: number): Uint8Array {

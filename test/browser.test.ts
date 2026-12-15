@@ -626,9 +626,11 @@ describe("TerminalHubClient", () => {
         kind === "foreign ArrayBuffer"
           ? (runInNewContext("Uint8Array.from(source).buffer", { source }) as ArrayBuffer)
           : ownedArrayBuffer(source);
-      socket.receive(
-        kind === "Buffer" ? source : kind === "DataView" ? new DataView(buffer) : buffer,
-      );
+      const data = kind === "Buffer" ? source : kind === "DataView" ? new DataView(buffer) : buffer;
+      if (ArrayBuffer.isView(data)) {
+        Object.defineProperty(data, "byteLength", { value: 0 });
+      }
+      socket.receive(data);
       source.fill(0);
       new Uint8Array(buffer).fill(0);
 

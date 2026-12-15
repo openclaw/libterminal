@@ -1,4 +1,4 @@
-import { hasArrayBuffer, isArrayBuffer } from "./bytes.js";
+import { copyViewBytes, hasArrayBuffer, isArrayBuffer } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
 
@@ -317,9 +317,7 @@ export async function normalizeWebSocketMessageData(data: unknown): Promise<WebS
     return data;
   }
   if (ArrayBuffer.isView(data)) {
-    const copied = new Uint8Array(data.byteLength);
-    copied.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-    return copied.buffer;
+    return copyViewBytes(data).buffer;
   }
   if (typeof Blob !== "undefined" && data instanceof Blob) {
     return data.arrayBuffer();
@@ -336,7 +334,7 @@ function captureWebSocketMessageData(data: unknown): unknown {
     return new Uint8Array(new Uint8Array(data)).buffer;
   }
   if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)).buffer;
+    return copyViewBytes(data).buffer;
   }
   return data;
 }

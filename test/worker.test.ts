@@ -87,6 +87,9 @@ describe("bridgeWebSockets", () => {
         : kind === "DataView"
           ? new DataView(bytes.buffer, 1, 4)
           : bytes.slice(1, 5).buffer;
+    if (ArrayBuffer.isView(data)) {
+      Object.defineProperty(data, "byteLength", { value: 0 });
+    }
     source.receive(data);
     bytes.fill(120);
     if (data instanceof ArrayBuffer) {
@@ -409,6 +412,18 @@ describe("Worker message helpers", () => {
     const normalized = await normalizeWebSocketMessageData(backing.subarray(1, 3));
     expect([...new Uint8Array(normalized as ArrayBuffer)]).toEqual([2, 3]);
   });
+
+  it.each(["DataView", "Uint16Array"])(
+    "uses the internal byte window of a foreign %s",
+    async (name) => {
+      const view = runInNewContext(
+        `new ${name}(Uint8Array.of(90, 91, 1, 2, 92, 93).buffer, 2, ${name === "DataView" ? 2 : 1})`,
+      ) as ArrayBufferView;
+      Object.defineProperties(view, { byteLength: { value: 6 }, byteOffset: { value: 0 } });
+      const normalized = await normalizeWebSocketMessageData(view);
+      expect([...new Uint8Array(normalized as ArrayBuffer)]).toEqual([1, 2]);
+    },
+  );
 
   it("strictly parses bounded acknowledgement messages", () => {
     expect(decodeOutputAcknowledgement('{"type":"ack","bytes":42}')).toBe(42);

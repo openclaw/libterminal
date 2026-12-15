@@ -1,4 +1,4 @@
-import { hasArrayBuffer, isArrayBuffer } from "./bytes.js";
+import { copyViewBytes, hasArrayBuffer, isArrayBuffer } from "./bytes.js";
 import {
   TerminalMessageType,
   encodeTerminalFrame,
@@ -252,7 +252,7 @@ async function terminalFrameBytes(data: unknown): Promise<Uint8Array> {
     return new Uint8Array(new Uint8Array(data));
   }
   if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    return copyViewBytes(data);
   }
   if (hasArrayBuffer(data)) {
     return new Uint8Array(new Uint8Array(await data.arrayBuffer()));
