@@ -11,6 +11,28 @@ import {
 import { TerminalMessageType, decodeTerminalFrame, encodeTerminalFrame } from "../src/protocol.js";
 
 describe("createGhosttyTerminal", () => {
+  it("stops a resize when reading dimensions disposes the controller", async () => {
+    const resize = vi.fn();
+    class Terminal extends TestGhosttyTerminal {
+      resize = resize;
+    }
+    const controller = await createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      autoFit: false,
+      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+    });
+    expect(() =>
+      controller.resize({
+        get columns() {
+          controller.dispose();
+          return 80;
+        },
+        rows: 24,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "transport_closed" }));
+    expect(resize).not.toHaveBeenCalled();
+  });
+
   it.each(["dispose", "startup"])(
     "releases every renderer handle after a %s failure",
     async (when) => {
