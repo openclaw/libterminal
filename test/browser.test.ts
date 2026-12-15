@@ -754,7 +754,9 @@ describe("TerminalHubClient", () => {
       const socket = new TestTerminalHubSocket();
       const onClose = vi.fn();
       const cancel = (current: typeof phase) => {
-        if (phase === current) client.close(1000, "cancelled");
+        if (phase === current) {
+          client.close(1000, "cancelled");
+        }
       };
       const client = new TerminalHubClient({
         get socketFactory() {
@@ -776,6 +778,32 @@ describe("TerminalHubClient", () => {
       expect(onClose).toHaveBeenCalledExactlyOnceWith({ code: 1000, reason: "cancelled" });
     },
   );
+
+  it("delivers the acquisition error before running a queued connection attempt", () => {
+    const socket = new TestTerminalHubSocket();
+    const failure = new Error("socket unavailable");
+    const events: string[] = [];
+    const factory = vi
+      .fn(() => {
+        events.push("retry");
+        return socket;
+      })
+      .mockImplementationOnce(() => {
+        client.connect();
+        throw failure;
+      });
+    const client = new TerminalHubClient({
+      url: "ws://example.test",
+      socketFactory: factory,
+      onError(error) {
+        expect(error).toBe(failure);
+        events.push("error");
+      },
+    });
+    client.connect();
+    expect(events).toEqual(["error", "retry"]);
+    expect(socket.listenerCount).toBe(4);
+  });
 
   it("runs a close then reconnect in order after socket acquisition", () => {
     const first = new TestTerminalHubSocket();
