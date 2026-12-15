@@ -437,6 +437,26 @@ describe("BatchPublisher", () => {
     expect(batches).toEqual(["abcd", "ef"]);
   });
 
+  it("schedules the next write after a timer flush override rejects", async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new Error("flush failed");
+      const onError = vi.fn();
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 5, onError });
+      vi.spyOn(publisher, "flush").mockRejectedValueOnce(failure);
+      publisher.write(bytes("a"));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(onError).toHaveBeenCalledWith(failure);
+      publisher.write(bytes("b"));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("ab"));
+      await publisher.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("subscribes to the same signal it checked during construction", async () => {
     const first = new AbortController();
     const second = new AbortController();

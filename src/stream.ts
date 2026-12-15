@@ -354,6 +354,7 @@ export class BatchPublisher {
     }
     if (!this.timer) {
       this.timer = setTimeout(() => {
+        this.timer = undefined;
         void this.flush().catch((error: unknown) => this.reportFailure(error));
       }, this.flushIntervalMs);
     }
