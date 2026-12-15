@@ -435,6 +435,32 @@ describe("attachLocalStdio", () => {
     stdout.destroy();
   });
 
+  it("suppresses queued input and resize notifications after a stream fails", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const terminal = createFakeTerminalDuplex();
+    const failure = new Error("stdin failed during resize");
+    const onResize = vi.fn();
+    terminal.resize = async () => {
+      stdin.emit("data", Buffer.from("pending"));
+      stdin.emit("error", failure);
+    };
+    try {
+      await expect(
+        attachLocalStdio(terminal, {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          onResize,
+        }),
+      ).rejects.toBe(failure);
+      expect(terminal.writes).toEqual([]);
+      expect(onResize).not.toHaveBeenCalled();
+    } finally {
+      stdin.destroy();
+      stdout.destroy();
+    }
+  });
+
   it("honors abort while draining a resize after output has ended", async () => {
     const controller = new AbortController();
     const stdin = new PassThrough();

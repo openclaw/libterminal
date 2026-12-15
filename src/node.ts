@@ -368,19 +368,19 @@ export async function attachLocalStdio(
   const writeInput = (data: Buffer | string) => {
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
-      if (acceptingInput && !signal?.aborted) {
+      if (acceptingInput && !interrupted.aborted) {
         await terminal.write?.(bytes);
       }
     });
     void pendingInput.catch(rejectFailure);
   };
   const resize = async () => {
-    if (signal?.aborted) {
+    if (interrupted.aborted) {
       return;
     }
     const size = terminalSize(stdout);
     await terminal.resize?.(size);
-    if (!signal?.aborted) {
+    if (!interrupted.aborted) {
       options?.onResize?.(size);
     }
   };
