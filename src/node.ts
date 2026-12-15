@@ -322,7 +322,8 @@ export async function attachLocalStdio(
   terminal: TerminalDuplex,
   options?: AttachLocalStdioOptions,
 ): Promise<void> {
-  if (options?.signal?.aborted) {
+  const signal = options?.signal;
+  if (signal?.aborted) {
     await terminal.close("aborted");
     return;
   }
@@ -330,13 +331,15 @@ export async function attachLocalStdio(
   // A getter may reenter before the first attachment finishes capturing the baseline.
   if (capturingInput.has(stdin)) {
     await Promise.resolve();
+    if (signal?.aborted) {
+      await terminal.close("aborted");
+      return;
+    }
   }
   const stdout = options?.stdout ?? process.stdout;
-  const output = terminal.output[Symbol.asyncIterator]();
+  let output: AsyncIterator<Uint8Array> | undefined;
   const failure = new AbortController();
-  const interrupted = options?.signal
-    ? AbortSignal.any([options.signal, failure.signal])
-    : failure.signal;
+  const interrupted = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
   let firstFailure: { error: unknown } | undefined;
   const rejectFailure = (error: unknown) => {
     if (!firstFailure) {
@@ -345,7 +348,7 @@ export async function attachLocalStdio(
     }
   };
   const stopped = new AbortWaiter(interrupted);
-  const aborted = options?.signal && new AbortWaiter(options.signal);
+  const aborted = signal && new AbortWaiter(signal);
   const isInterrupted = () => {
     if (firstFailure && interrupted.reason === firstFailure) {
       throw firstFailure.error;
@@ -360,19 +363,19 @@ export async function attachLocalStdio(
   const writeInput = (data: Buffer | string) => {
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
-      if (acceptingInput && !options?.signal?.aborted) {
+      if (acceptingInput && !signal?.aborted) {
         await terminal.write?.(bytes);
       }
     });
     void pendingInput.catch(rejectFailure);
   };
   const resize = async () => {
-    if (options?.signal?.aborted) {
+    if (signal?.aborted) {
       return;
     }
     const size = terminalSize(stdout);
     await terminal.resize?.(size);
-    if (!options?.signal?.aborted) {
+    if (!signal?.aborted) {
       options?.onResize?.(size);
     }
   };
@@ -381,7 +384,13 @@ export async function attachLocalStdio(
     pendingResize = pendingResize.then(resize);
     void pendingResize.catch(rejectFailure);
   };
-  const abort = () => void terminal.close("aborted").catch(() => undefined);
+  let closeRequested = false;
+  const abort = () => {
+    if (!closeRequested) {
+      closeRequested = true;
+      void terminal.close("aborted").catch(noop);
+    }
+  };
   let stdoutErrorSeen = false;
   let retainingOutputError = false;
   const handleStdoutError = (error: unknown) => {
@@ -406,14 +415,18 @@ export async function attachLocalStdio(
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
-    if (options?.signal?.aborted) {
+    if (signal?.aborted) {
       abort();
       return;
     }
     input = retainInput(stdin);
-    options?.signal?.addEventListener("abort", abort, { once: true });
-    if (options?.signal?.aborted) {
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
       abort();
+      return;
+    }
+    output = terminal.output[Symbol.asyncIterator]();
+    if (signal?.aborted) {
       return;
     }
     if (stdin.isTTY) {
@@ -467,9 +480,9 @@ export async function attachLocalStdio(
       cleanup.run(() => stdout.off("error", handleStdoutError));
     }
     try {
-      if (!outputCompleted) {
+      if (output && !outputCompleted) {
         const returned = output.return?.();
-        if (options?.signal?.aborted) {
+        if (signal?.aborted) {
           void Promise.resolve(returned).catch(noop);
         } else {
           await waitForCleanup(Promise.resolve(returned));
@@ -479,7 +492,7 @@ export async function attachLocalStdio(
     } finally {
       cleanup.run(() => stopped.dispose());
       cleanup.run(() => aborted?.dispose());
-      cleanup.run(() => options?.signal?.removeEventListener("abort", abort));
+      cleanup.run(() => signal?.removeEventListener("abort", abort));
       const retained = input;
       if (retained) {
         cleanup.run(() => releaseInput(stdin, retained));

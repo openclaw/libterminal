@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Keep shared stdin in raw mode and flowing until its last terminal attachment ends, including when stream hooks attach a replacement or throw during cleanup.
+- Keep shared stdin in raw mode and flowing until its last terminal attachment ends, including when stream hooks attach a replacement or throw during cleanup. Cancellation during attachment setup closes the terminal once.
 
 - Restore stdin flow even when a terminal rejects raw mode restoration.
 

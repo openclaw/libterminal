@@ -1228,6 +1228,97 @@ describe("attachLocalStdio", () => {
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
   });
 
+  it("leaves an iterator alone when stdin capture fails", async () => {
+    const stdin = new PassThrough();
+    const error = new Error("unavailable flow state");
+    Object.defineProperty(stdin, "readableFlowing", {
+      get() {
+        throw error;
+      },
+    });
+    let unblock!: () => void;
+    const returned = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+      return { done: true as const, value: undefined };
+    });
+    const signal = new AbortController().signal;
+    let rejection: unknown;
+    const attached = attachLocalStdio(
+      {
+        output: { [Symbol.asyncIterator]: () => ({ next: vi.fn(), return: returned }) },
+        close: async () => {},
+      },
+      { stdin: stdin as unknown as NodeJS.ReadStream, signal },
+    ).catch((reason: unknown) => {
+      rejection = reason;
+    });
+    try {
+      await setImmediate();
+      expect(rejection).toBe(error);
+      expect(returned).not.toHaveBeenCalled();
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    } finally {
+      unblock?.();
+      await attached;
+    }
+  });
+
+  it("closes an aborted attachment before inspecting its deferred output", async () => {
+    const controller = new AbortController();
+    const stdin = new PassThrough();
+    const close = vi.fn(async () => {});
+    const nested = {
+      get output(): AsyncIterable<Uint8Array> {
+        throw new Error("disposed");
+      },
+      close,
+    };
+    const first = createFakeTerminalDuplex();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    let attached: Promise<void> | undefined;
+    Object.defineProperty(stdin, "isTTY", {
+      get() {
+        if (!attached) {
+          attached = attachLocalStdio(nested, { ...options, signal: controller.signal });
+          controller.abort();
+        }
+        return false;
+      },
+    });
+    const older = attachLocalStdio(first, options);
+    first.endOutput();
+    await older;
+    await attached;
+    expect(close.mock.calls).toHaveLength(1);
+  });
+
+  it("closes exactly once when cancellation runs during listener registration", async () => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      if (getEventListeners(signal, "abort").length === 2) {
+        controller.abort();
+      }
+    });
+    const close = vi.fn(async () => {});
+    await attachLocalStdio(
+      { ...createFakeTerminalDuplex(), close },
+      {
+        stdin: new PassThrough() as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+        signal,
+      },
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("releases shared stdin and other listeners after a removal hook throws", async () => {
     const stdin = Object.assign(new PassThrough(), {
       isTTY: true,
