@@ -4,6 +4,14 @@ import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stre
 import { terminalBytes as bytes, terminalText as text } from "../src/testing.js";
 
 describe("BoundedReplayBuffer", () => {
+  it("selects the retained suffix from the backing bytes", () => {
+    const replay = new BoundedReplayBuffer(2);
+    const chunk = Uint8Array.of(9, 1, 2, 3, 4).subarray(1);
+    Object.defineProperty(chunk, "subarray", { value: () => Uint8Array.of(99) });
+    replay.append(chunk);
+    expect(replay.snapshot()).toEqual([Uint8Array.of(3, 4)]);
+  });
+
   it("retains the same suffix across every partition of a short byte stream", () => {
     const input = Uint8Array.of(0, 1, 2, 253, 254, 255);
     for (let capacity = 0; capacity <= input.length + 1; capacity++) {
@@ -69,6 +77,34 @@ describe("BoundedReplayBuffer", () => {
 });
 
 describe("TerminalFanout", () => {
+  it.each(["drop-oldest", "disconnect"] as const)(
+    "uses actual bytes for %s overflow",
+    async (policy) => {
+      const onEvent = vi.fn();
+      const fanout = new TerminalFanout({
+        replayBytes: 0,
+        subscriberBufferBytes: 2,
+        slowSubscriberPolicy: policy,
+        onEvent,
+      });
+      const iterator = fanout.subscribe("slow")[Symbol.asyncIterator]();
+      const chunk = Uint8Array.of(1, 2, 3, 4);
+      Object.defineProperty(chunk, "byteLength", { value: 1 });
+      fanout.publish(chunk);
+      expect(onEvent).toHaveBeenCalledWith({
+        type: "subscriber-overflow",
+        subscriberId: "slow",
+        policy,
+        droppedBytes: policy === "disconnect" ? 4 : 2,
+      });
+      if (policy === "disconnect") {
+        expect((await iterator.next()).done).toBe(true);
+      } else {
+        expect((await iterator.next()).value).toEqual(Uint8Array.of(3, 4));
+      }
+    },
+  );
+
   it("drops whole queued chunks and reports their exact byte counts", async () => {
     const dropped: number[] = [];
     const fanout = new TerminalFanout({
@@ -281,6 +317,26 @@ describe("TerminalFanout", () => {
 });
 
 describe("BatchPublisher", () => {
+  it("flushes at the number of owned bytes even when the producer shadows byteLength", async () => {
+    const batches: Uint8Array[] = [];
+    const publisher = new BatchPublisher(
+      async (batch) => {
+        batches.push(batch);
+      },
+      { maxBatchBytes: 4, flushIntervalMs: 60_000 },
+    );
+    const chunk = Uint8Array.of(2, 3, 4);
+    Object.defineProperty(chunk, "byteLength", { value: 1 });
+    publisher.write(Uint8Array.of(1));
+    publisher.write(chunk);
+    await Promise.resolve();
+    try {
+      expect(batches).toEqual([Uint8Array.of(1, 2, 3, 4)]);
+    } finally {
+      await publisher.stop();
+    }
+  });
+
   it("keeps source bytes reusable when a sink mutates single-chunk batches", async () => {
     const batches: Uint8Array[] = [];
     const publisher = new BatchPublisher(async (batch) => {

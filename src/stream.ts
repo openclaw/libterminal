@@ -1,6 +1,6 @@
 import { abortedResult, AbortWaiter } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
-import { concatenateBytes } from "./bytes.js";
+import { byteCount, concatenateBytes, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 
 export type TerminalStreamTarget = {
@@ -86,13 +86,13 @@ export class BoundedReplayBuffer {
   }
 
   append(bytes: Uint8Array): void {
-    if (bytes.byteLength === 0 || this.maxBytes === 0) {
+    const length = byteCount(bytes);
+    if (length === 0 || this.maxBytes === 0) {
       return;
     }
     // Buffer.slice() aliases its source; always take ownership of retained bytes.
-    const chunk = new Uint8Array(
-      bytes.byteLength > this.maxBytes ? bytes.subarray(bytes.byteLength - this.maxBytes) : bytes,
-    );
+    const view = fixedByteView(bytes, length);
+    const chunk = view.slice(Math.max(0, length - this.maxBytes));
     this.chunks.push(chunk);
     this.storedBytes += chunk.byteLength;
     this.trim();
@@ -156,15 +156,20 @@ export class TerminalFanout {
   }
 
   publish(bytes: Uint8Array): void {
-    if (this.closed || bytes.byteLength === 0) {
+    if (this.closed) {
       return;
     }
-    this.replay.append(bytes);
+    const length = byteCount(bytes);
+    if (length === 0) {
+      return;
+    }
+    const view = fixedByteView(bytes, length);
+    this.replay.append(view);
     // Finish queue mutations before callbacks can publish again or replace subscribers.
     const subscribers = [...this.subscribers];
     const events: FanoutEvent[] = [];
     for (const [subscriberId, subscriber] of subscribers) {
-      const droppedBytes = subscriber.enqueue(bytes, this.slowSubscriberPolicy);
+      const droppedBytes = subscriber.enqueue(view, this.slowSubscriberPolicy);
       if (droppedBytes === 0) {
         continue;
       }
@@ -305,11 +310,12 @@ export class BatchPublisher {
   }
 
   write(bytes: Uint8Array): void {
-    if (this.stopped || bytes.byteLength === 0) {
+    if (this.stopped || byteCount(bytes) === 0) {
       return;
     }
-    this.chunks.push(new Uint8Array(bytes));
-    this.bytes += bytes.byteLength;
+    const chunk = new Uint8Array(bytes);
+    this.chunks.push(chunk);
+    this.bytes += chunk.byteLength;
     if (this.bytes >= this.maxBatchBytes) {
       void this.flush().catch((error: unknown) => this.reportFailure(error));
       return;

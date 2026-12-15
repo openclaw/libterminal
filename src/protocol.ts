@@ -1,3 +1,4 @@
+import { byteCount, fixedByteView } from "./bytes.js";
 import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
 
 export const TERMINAL_WS_MAGIC = 0x5943;
@@ -55,20 +56,6 @@ export type TerminalSubscribe = {
   rows: number;
 };
 
-// TypedArray.set copies the internal element count even if an instance shadows length.
-const typedArray = Reflect.getPrototypeOf(Uint8Array.prototype)!;
-const elementCount: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
-  typedArray,
-  "length",
-)!;
-const backingBuffer: TypedPropertyDescriptor<ArrayBufferLike> = Object.getOwnPropertyDescriptor(
-  typedArray,
-  "buffer",
-)!;
-const byteOffset: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
-  typedArray,
-  "byteOffset",
-)!;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 // Session IDs are opaque values: a leading U+FEFF is data, not a byte-order marker.
@@ -106,7 +93,7 @@ export function encodeTerminalFrame(
   }
 
   const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
-  const payloadLength = elementCount.get!.call(payload);
+  const payloadLength = byteCount(payload);
   const frameLength = headerLength + payloadLength;
   if (frameLength > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
@@ -134,12 +121,7 @@ export function encodeTerminalFrame(
     return frame;
   }
   // A length-tracking view can grow on another thread between framing and copying.
-  const fixedPayload = new Uint8Array(
-    backingBuffer.get!.call(payload),
-    byteOffset.get!.call(payload),
-    payloadLength,
-  );
-  frame.set(fixedPayload, offset);
+  frame.set(fixedByteView(payload, payloadLength), offset);
   return frame;
 }
 

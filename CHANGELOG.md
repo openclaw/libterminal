@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Use the actual byte view for replay tails, subscriber capacity and batch flush thresholds, including typed arrays with custom properties.
+
 - Ignore renderer input and resize callbacks already in dispatch when a terminal is disposed.
 
 - Keep the default Ghostty runtime distinct from explicit WASM URLs and resolve relative browser URLs against the document base when the request starts.

@@ -1,5 +1,28 @@
 const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!;
 
+// TypedArray.set copies the internal element count even if an instance shadows length.
+const typedArray = Reflect.getPrototypeOf(Uint8Array.prototype)!;
+const elementCount: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
+  typedArray,
+  "length",
+)!;
+const backingBuffer: TypedPropertyDescriptor<ArrayBufferLike> = Object.getOwnPropertyDescriptor(
+  typedArray,
+  "buffer",
+)!;
+const byteOffset: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
+  typedArray,
+  "byteOffset",
+)!;
+export function byteCount(bytes: Uint8Array): number {
+  return elementCount.get!.call(bytes);
+}
+
+// Fix the extent at the same count used for capacity, even on a growable shared buffer.
+export function fixedByteView(bytes: Uint8Array, length: number): Uint8Array {
+  return new Uint8Array(backingBuffer.get!.call(bytes), byteOffset.get!.call(bytes), length);
+}
+
 export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) {
     return false;
