@@ -118,6 +118,37 @@ describe("terminal protocol v2", () => {
     },
   );
 
+  it("keeps a Buffer factory from widening the payload window", () => {
+    const frame = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      payload: Uint8Array.of(65, 66),
+    });
+    const source = Buffer.from(new ArrayBuffer(64), 3, frame.length);
+    source.set(frame);
+    const replacement = Object.assign(() => undefined, {
+      isBuffer: () => true,
+      from: (buffer: ArrayBuffer) => new Uint8Array(buffer),
+    });
+    vi.stubGlobal("Buffer", replacement);
+    try {
+      expect([...decodeTerminalFrame(source).payload]).toEqual([65, 66]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps Buffer behavior when the backing object's public length is shadowed", () => {
+    const frame = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      payload: Uint8Array.of(65, 66),
+    });
+    const input = Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength);
+    Object.defineProperty(frame.buffer, "byteLength", { value: 0 });
+    const payload = decodeTerminalFrame(input).payload;
+    expect(Buffer.isBuffer(payload)).toBe(true);
+    expect([...payload]).toEqual([65, 66]);
+  });
+
   it("reports unreadable DataViews through the protocol error code", () => {
     const data = new DataView(new ArrayBuffer(20));
     structuredClone(data.buffer, { transfer: [data.buffer] });
