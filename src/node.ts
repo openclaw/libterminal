@@ -369,9 +369,9 @@ export async function attachLocalStdio(
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
       if (acceptingInput && !interrupted.aborted) {
-        const write = terminal.write;
+        const write = terminal.write?.bind(terminal);
         if (acceptingInput && !interrupted.aborted) {
-          await write?.call(terminal, bytes);
+          await write?.(bytes);
         }
       }
     });
@@ -385,11 +385,11 @@ export async function attachLocalStdio(
     if (interrupted.aborted) {
       return;
     }
-    const resizeTerminal = terminal.resize;
+    const resizeTerminal = terminal.resize?.bind(terminal);
     if (interrupted.aborted) {
       return;
     }
-    await resizeTerminal?.call(terminal, size);
+    await resizeTerminal?.(size);
     if (interrupted.aborted) {
       return;
     }
