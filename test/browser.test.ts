@@ -11,6 +11,25 @@ import {
 import { TerminalMessageType, decodeTerminalFrame, encodeTerminalFrame } from "../src/protocol.js";
 
 describe("createGhosttyTerminal", () => {
+  it("uses the startup size option it observed", async () => {
+    const resize = vi.fn();
+    class Terminal extends TestGhosttyTerminal {
+      resize = resize;
+    }
+    let reads = 0;
+    const controller = await createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      autoFit: false,
+      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      get size() {
+        return ++reads === 1 ? { columns: 100, rows: 25 } : undefined;
+      },
+    });
+    expect(resize).toHaveBeenCalledWith(100, 25);
+    expect(reads).toBe(1);
+    controller.dispose();
+  });
+
   it("stops a resize when reading dimensions disposes the controller", async () => {
     const resize = vi.fn();
     class Terminal extends TestGhosttyTerminal {

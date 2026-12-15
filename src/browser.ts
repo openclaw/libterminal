@@ -203,8 +203,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
         Reflect.apply(onResize, this.options, [{ columns, rows }]);
       }
     });
-    if (this.options.size) {
-      this.resize(this.options.size);
+    const size = this.options.size;
+    if (size) {
+      this.resize(size);
     } else if (this.options.autoFit !== false) {
       this.fitAddon.fit();
     }
