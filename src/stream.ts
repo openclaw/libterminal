@@ -372,7 +372,7 @@ export class BatchPublisher {
       );
       return;
     }
-    if (this.timer) {
+    if (this.timer !== undefined) {
       return;
     }
     const flush = () => {
@@ -389,16 +389,39 @@ export class BatchPublisher {
     }
 
     // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
-    const started = performance.now();
+    const batch = this.chunks;
+    let started: number;
     const checkDeadline = () => {
-      const remaining = interval - (performance.now() - started);
+      let remaining: number;
+      try {
+        remaining = interval - (performance.now() - started);
+      } catch (error) {
+        if (this.chunks === batch) {
+          this.clearTimer();
+          this.reportFailure(error);
+        }
+        return;
+      }
+      // Reading an instrumented clock can stop the publisher or start another batch.
+      if (this.stopped || this.chunks !== batch) {
+        return;
+      }
       if (remaining <= 0) {
         flush();
       } else {
         this.timer = setTimeout(checkDeadline, Math.min(maxTimerDelay, Math.ceil(remaining)));
       }
     };
+    // Give a reentrant stop or flush a handle it can cancel during the first clock read.
     this.timer = setTimeout(checkDeadline, maxTimerDelay);
+    try {
+      started = performance.now();
+    } catch (error) {
+      if (this.chunks === batch) {
+        this.clearTimer();
+      }
+      throw error;
+    }
   }
 
   async flush(): Promise<void> {
@@ -464,7 +487,7 @@ export class BatchPublisher {
   }
 
   private clearTimer(): void {
-    if (!this.timer) {
+    if (this.timer === undefined) {
       return;
     }
     clearTimeout(this.timer);

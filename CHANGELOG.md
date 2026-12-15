@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Honor batch flush intervals longer than the maximum native timer delay without sending buffered output early.
+- Honor batch flush intervals longer than the maximum native timer delay and cancel the pending wake when a clock read flushes or stops the publisher.
 
 - Preserve inherited status and status text when building Worker asset responses, and read caller headers once.
 
