@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve split UTF-8 characters when `terminalText` reads resizable byte windows in a browser.
+
 - Decode session IDs and JSON payloads from resizable byte buffers in browsers. Decoded terminal payloads retain their original backing buffer.
 
 - Release both browser controller attachment listeners after failed registration or teardown. Preserve the registration error on setup failure and the first removal error during teardown. Honor cancellation that occurs while either listener is being installed, reading the winning reason once.

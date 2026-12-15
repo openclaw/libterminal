@@ -41,3 +41,18 @@ test("decodes a JSON payload from a resizable byte window", async ({ page }) => 
   });
   expect(result).toEqual({ message: "終端" });
 });
+
+test("streams split UTF-8 characters from resizable byte windows", async ({ page }) => {
+  await page.goto("/xterm");
+  const text = await page.evaluate(async () => {
+    const moduleUrl = "/dist/testing.js";
+    const { terminalText } = (await import(moduleUrl)) as typeof import("../../src/testing.js");
+    const Resizable: new (n: number, options: { maxByteLength: number }) => ArrayBuffer =
+      ArrayBuffer;
+    const buffer = new Resizable(8, { maxByteLength: 16 });
+    const bytes = new Uint8Array(buffer, 2, 4);
+    bytes.set(new TextEncoder().encode("🦊"));
+    return terminalText([bytes.subarray(0, 2), bytes.subarray(2)]);
+  });
+  expect(text).toBe("🦊");
+});

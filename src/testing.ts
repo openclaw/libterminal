@@ -1,4 +1,5 @@
 import { AsyncByteQueue } from "./byte-queue.js";
+import { textDecoderInput } from "./bytes.js";
 import type { TerminalDuplex, TerminalSize } from "./index.js";
 import {
   WEB_SOCKET_OPEN,
@@ -179,7 +180,7 @@ export function terminalText(chunks: Iterable<Uint8Array>): string {
   const decoder = new TextDecoder();
   let text = "";
   for (const chunk of chunks) {
-    text += decoder.decode(chunk, { stream: true });
+    text += decoder.decode(textDecoderInput(chunk), { stream: true });
   }
   return text + decoder.decode();
 }
