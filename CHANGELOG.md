@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Honor close and reconnect requests made while resolving the hub URL or acquiring its socket.
+
 - Skip the hub open callback when sending Hello closes or replaces the connection.
 
 - Preserve fit addon identity and its original disposer when a browser runtime declares who owns the addon after loading.

@@ -73,6 +73,19 @@ export class TerminalHubClient {
       return;
     }
     this.clearReconnectTimer();
+    const requests: Array<() => void> = [];
+    this.setupRequests = requests;
+    try {
+      this.connectSocket();
+    } finally {
+      this.setupRequests = undefined;
+      for (const request of requests) {
+        this.notify(request);
+      }
+    }
+  }
+
+  private connectSocket(): void {
     let socket: TerminalHubWebSocket;
     try {
       socket = (this.options.socketFactory ?? defaultTerminalHubSocketFactory)(this.resolveUrl());
@@ -87,8 +100,6 @@ export class TerminalHubClient {
     const isCurrent = () => this.detachSocket === detach;
     this.socket = socket;
     this.detachSocket = detach;
-    const requests: Array<() => void> = [];
-    this.setupRequests = requests;
     const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
@@ -124,11 +135,6 @@ export class TerminalHubClient {
         safeClose(socket, 1011, "terminal hub setup failed", (cause) => this.reportError(cause));
       }
       throw error;
-    } finally {
-      this.setupRequests = undefined;
-      for (const request of requests) {
-        this.notify(request);
-      }
     }
   }
 

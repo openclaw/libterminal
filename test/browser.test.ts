@@ -748,6 +748,55 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["factory lookup", "URL resolution", "factory call"] as const)(
+    "closes the acquired socket when cancelled during %s",
+    (phase) => {
+      const socket = new TestTerminalHubSocket();
+      const onClose = vi.fn();
+      const cancel = (current: typeof phase) => {
+        if (phase === current) client.close(1000, "cancelled");
+      };
+      const client = new TerminalHubClient({
+        get socketFactory() {
+          cancel("factory lookup");
+          return () => {
+            cancel("factory call");
+            return socket;
+          };
+        },
+        url() {
+          cancel("URL resolution");
+          return "ws://example.test";
+        },
+        onClose,
+      });
+      client.connect();
+      expect(socket.readyState).toBe(3);
+      expect(socket.listenerCount).toBe(0);
+      expect(onClose).toHaveBeenCalledExactlyOnceWith({ code: 1000, reason: "cancelled" });
+    },
+  );
+
+  it("runs a close then reconnect in order after socket acquisition", () => {
+    const first = new TestTerminalHubSocket();
+    const second = new TestTerminalHubSocket();
+    const factory = vi
+      .fn(() => second)
+      .mockImplementationOnce(() => {
+        client.close();
+        client.connect();
+        return first;
+      });
+    const client = new TerminalHubClient({ url: "ws://example.test", socketFactory: factory });
+    client.connect();
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(first.readyState).toBe(3);
+    expect(first.listenerCount).toBe(0);
+    second.open();
+    expect(client.isOpen).toBe(true);
+    expect(second.sent).toHaveLength(1);
+  });
+
   it("preserves the first setup error while draining reentrant connection requests", () => {
     const first = new TestTerminalHubSocket();
     const second = new TestTerminalHubSocket();
