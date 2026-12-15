@@ -20,7 +20,9 @@ describe("BoundedReplayBuffer", () => {
               Buffer.from(input.subarray(Math.max(0, end - capacity), end)),
             );
             expect(replay.byteLength).toBe(Math.min(capacity, end));
-            for (const retained of snapshot) retained.fill(99);
+            for (const retained of snapshot) {
+              retained.fill(99);
+            }
             start = end;
           }
         }

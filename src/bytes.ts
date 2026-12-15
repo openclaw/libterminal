@@ -1,7 +1,4 @@
-const arrayBufferByteLength = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  "byteLength",
-)!.get!;
+const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!;
 
 export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) {
@@ -9,7 +6,7 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   }
   try {
     // The intrinsic checks the internal slot across realms, including for empty buffers.
-    arrayBufferByteLength.call(value);
+    arrayBufferLength.get!.call(value);
     return true;
   } catch {
     return false;
