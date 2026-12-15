@@ -16,6 +16,7 @@ import {
   tryDecodeTerminalFrame,
   TerminalSubscribeFlags,
 } from "../src/protocol.js";
+import { terminalText } from "../src/testing.js";
 
 const { vectors } = protocol;
 
@@ -192,6 +193,29 @@ describe("terminal protocol v2", () => {
       expect(() => decode(data)).toThrowError(expect.objectContaining({ code: "invalid_frame" }));
     }
   });
+
+  it.each(["shrink", "transfer"])(
+    "reads an invalidated text window as empty after %s",
+    (action) => {
+      const Resizable: new (n: number, options: { maxByteLength: number }) => ArrayBuffer =
+        ArrayBuffer;
+      const buffer = new Resizable(8, { maxByteLength: 12 });
+      const bytes = new Uint8Array(buffer, 2, 4);
+      if (action === "transfer") {
+        structuredClone(buffer, { transfer: [buffer] });
+      } else {
+        if (!("resize" in buffer) || typeof buffer.resize !== "function") {
+          throw new Error("expected a resizable buffer");
+        }
+        buffer.resize(3);
+      }
+      const symbol = new TextEncoder().encode("終");
+      expect(terminalText([symbol.subarray(0, 1), bytes, symbol.subarray(1)])).toBe("終");
+      expect(() => decodeJsonPayload(bytes)).toThrowError(
+        expect.objectContaining({ code: "invalid_frame", cause: expect.any(SyntaxError) }),
+      );
+    },
+  );
 
   it("checks the byte window of a wider frame view", () => {
     const frame = encodeTerminalFrame({ type: TerminalMessageType.Ping });

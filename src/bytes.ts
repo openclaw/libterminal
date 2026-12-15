@@ -57,7 +57,8 @@ export function textDecoderInput(bytes: Uint8Array): Uint8Array {
   } catch {
     // SharedArrayBuffer uses different internal slots.
   }
-  return copyViewBytes(bytes);
+  const length = viewByteLength(bytes);
+  return length === 0 ? new Uint8Array() : new Uint8Array(byteWindow(bytes, length));
 }
 
 function hostBufferPrototype(): object | undefined {
