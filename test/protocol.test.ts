@@ -62,6 +62,21 @@ describe("terminal protocol v2", () => {
     expect(decodeResizePayload(resize)).toEqual({ columns: 80, rows: 24 });
   });
 
+  it("rejects a noninteger column before reading rows", () => {
+    const rows = vi.fn(() => {
+      throw new RangeError("rows unavailable");
+    });
+    expect(() =>
+      encodeResizePayload({
+        columns: NaN,
+        get rows(): number {
+          return rows();
+        },
+      }),
+    ).toThrowError(expect.objectContaining({ code: "invalid_terminal_size" }));
+    expect(rows).not.toHaveBeenCalled();
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(

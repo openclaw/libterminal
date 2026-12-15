@@ -229,7 +229,10 @@ export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
   return decoded;
 }
 
-export function encodeResizePayload({ columns, rows }: TerminalSize): Uint8Array {
+export function encodeResizePayload(size: TerminalSize): Uint8Array {
+  const columns = size.columns;
+  // Preserve validation order when rows is an accessor.
+  const rows = Number.isSafeInteger(columns) ? size.rows : NaN;
   assertTerminalSize({ columns, rows });
   const payload = new Uint8Array(8);
   const view = new DataView(payload.buffer);
