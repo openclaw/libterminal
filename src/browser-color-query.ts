@@ -119,11 +119,18 @@ export function createTerminalDefaultColorQueryResponder(
 
       const boundary = findOscBoundary(pending, header.sequence.length);
       if (!boundary) {
-        if (pending.length <= MAX_PENDING_COLOR_SEQUENCE_CHARS) {
-          break;
+        if (pending.length > MAX_PENDING_COLOR_SEQUENCE_CHARS) {
+          // Only an empty field can still become a query. Keep a trailing ESC
+          // separately because the next chunk can complete ST or start a new OSC.
+          const escape = pending.endsWith(ESC) ? ESC : "";
+          const body = pending.slice(header.sequence.length, pending.length - escape.length);
+          const fields = body.split(";", DYNAMIC_COLOR_SLOTS.length + 1);
+          pending =
+            header.sequence +
+            fields.map((field) => (field === "" || field === "?" ? field : "!")).join(";") +
+            escape;
         }
-        pending = pending.slice(1);
-        continue;
+        break;
       }
       if (boundary.kind === "restart") {
         pending = pending.slice(boundary.index);
@@ -138,7 +145,7 @@ export function createTerminalDefaultColorQueryResponder(
         const colors = options.getColors();
         let slot = header.slot;
         const payload = pending.slice(header.sequence.length, boundary.index);
-        for (const value of payload.split(";")) {
+        for (const value of payload.split(";", DYNAMIC_COLOR_SLOTS.length)) {
           if (value) {
             const target = DYNAMIC_COLOR_SLOTS.find((entry) => entry.slot === slot);
             if (value === "?" && target) {

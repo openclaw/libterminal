@@ -171,6 +171,21 @@ describe("terminal default-color query responder", () => {
     expect(reply).toHaveBeenCalledWith("\u001b]11;rgb:0e0e/1010/1515\u001b\\");
   });
 
+  it.each(["\u0007", "\u001b\\"])("preserves query slots across long streamed fields", (end) => {
+    const reply = vi.fn();
+    const responder = createTerminalDefaultColorQueryResponder({
+      getColors: () => DARK_COLORS,
+      reply,
+    });
+    responder.observe("\u001b]10;?;" + "x".repeat(2048));
+    responder.observe(";?" + end.slice(0, 1));
+    responder.observe(end.slice(1));
+    expect(reply.mock.calls.map(([data]) => data)).toEqual([
+      "\u001b]10;rgb:d7d7/dada/e0e0" + end,
+      "\u001b]12;rgb:ffff/5c5c/5c5c" + end,
+    ]);
+  });
+
   it("recovers after an oversized unterminated color sequence", () => {
     const reply = vi.fn();
     const responder = createTerminalDefaultColorQueryResponder({

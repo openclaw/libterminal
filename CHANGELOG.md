@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve default-color queries split across long OSC fields while bounding retained parser state.
+
 - Release a batch publisher's abort listener when its sink fails.
 
 - Observe PTY exit and release subscriptions when an injected driver reports exit during registration.
