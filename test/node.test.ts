@@ -236,6 +236,45 @@ describe("spawnLocalPty", () => {
     expect(driver.kills).toEqual([]);
   });
 
+  it("ignores retained callbacks after registration rolls back", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    const failure = new Error("abort registration failed");
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      throw failure;
+    });
+    vi.spyOn(signal, "removeEventListener").mockImplementation(() => {
+      throw new Error("abort removal failed");
+    });
+    const onOutput = vi.fn();
+    await expect(
+      spawnLocalPty({
+        command: "sh",
+        cwd: "/workspace",
+        signal,
+        onOutput,
+        driver: {
+          spawn: () => ({
+            ...pty,
+            onData: (cb) => {
+              pty.onData(cb);
+              return { dispose() {} };
+            },
+          }),
+        },
+      }),
+    ).rejects.toBe(failure);
+
+    controller.abort();
+    driver.emitData("late");
+    expect(driver.kills).toEqual([undefined]);
+    expect(onOutput).not.toHaveBeenCalled();
+  });
+
   it("releases the child when exit registration fails", async () => {
     const fake = new FakePtyDriver();
     const dataDispose = vi.fn();

@@ -133,8 +133,9 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     resolveExit = resolve;
     rejectExit = reject;
   });
+  let registrationFailed = false;
   const abort = () => {
-    if (!observedExit) {
+    if (!registrationFailed && !observedExit) {
       kill();
     }
   };
@@ -166,7 +167,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   };
   try {
     dataSubscription = terminal.onData((data) => {
-      if (observedExit) {
+      if (registrationFailed || observedExit) {
         return;
       }
       const bytes = textEncoder.encode(data);
@@ -199,6 +200,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     registrationComplete = true;
     settleExit();
   } catch (error) {
+    registrationFailed = true;
     try {
       attachedSignal?.removeEventListener("abort", abort);
     } catch {
