@@ -1,7 +1,11 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stream.js";
-import { terminalBytes as bytes, terminalText as text } from "../src/testing.js";
+import {
+  collectTerminalOutput,
+  terminalBytes as bytes,
+  terminalText as text,
+} from "../src/testing.js";
 
 describe("BoundedReplayBuffer", () => {
   it("keeps its validated capacity for the lifetime of the buffer", () => {
@@ -88,6 +92,48 @@ describe("BoundedReplayBuffer", () => {
 });
 
 describe("TerminalFanout", () => {
+  it("leaves the subscriber ID available when reading replay fails", () => {
+    const fanout = new TerminalFanout();
+    const failure = new Error("replay option failed");
+    expect(() =>
+      fanout.subscribe("client", {
+        get replay(): boolean {
+          throw failure;
+        },
+      }),
+    ).toThrow(failure);
+    expect(fanout.subscriberCount).toBe(0);
+    fanout.subscribe("client").close();
+  });
+
+  it("preserves close and nested subscribers created while reading replay", async () => {
+    const closed = new TerminalFanout();
+    expect(() =>
+      closed.subscribe("client", {
+        get replay() {
+          closed.close();
+          return true;
+        },
+      }),
+    ).toThrow("terminal fanout is closed");
+    expect(closed.subscriberCount).toBe(0);
+
+    const fanout = new TerminalFanout();
+    let nested: ReturnType<typeof fanout.subscribe> | undefined;
+    expect(() =>
+      fanout.subscribe("client", {
+        get replay() {
+          nested = fanout.subscribe("client");
+          return true;
+        },
+      }),
+    ).toThrow("already exists");
+    expect(fanout.subscriberCount).toBe(1);
+    fanout.publish(Uint8Array.of(7));
+    fanout.close();
+    expect(await collectTerminalOutput(nested!)).toEqual([Uint8Array.of(7)]);
+  });
+
   it.each(["drop-oldest", "disconnect"] as const)(
     "uses actual bytes for %s overflow",
     async (policy) => {

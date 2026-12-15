@@ -193,21 +193,27 @@ export class TerminalFanout {
     this.notify(events);
   }
 
-  subscribe(id: string, options?: { replay?: boolean }): TerminalSubscription {
+  private assertCanSubscribe(id: string): void {
     if (this.closed) {
       throw new LibterminalError("transport_closed", "terminal fanout is closed");
     }
     if (this.subscribers.has(id)) {
       throw new Error(`terminal subscriber ${id} already exists`);
     }
+  }
+
+  subscribe(id: string, options?: { replay?: boolean }): TerminalSubscription {
+    this.assertCanSubscribe(id);
+    const replay = options?.replay !== false;
+    this.assertCanSubscribe(id);
     const subscriber = new AsyncByteQueue(this.subscriberBufferBytes);
-    this.subscribers.set(id, subscriber);
-    if (options?.replay !== false) {
+    if (replay) {
       for (const chunk of this.replay.snapshot()) {
         subscriber.enqueue(chunk, "drop-oldest");
       }
     }
 
+    this.subscribers.set(id, subscriber);
     return {
       id,
       [Symbol.asyncIterator]: () => subscriber,

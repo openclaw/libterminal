@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Check fanout subscriber admission after reading replay options so a failed or reentrant subscription cannot leave an unreachable queue.
+
 - Settle PTY exit and release both driver subscriptions when abort-listener removal throws or the child exits during abort registration.
 
 - Keep the replay buffer’s byte limit fixed after validation, including for JavaScript callers.
