@@ -2,6 +2,7 @@ import type {
   FitAddon as GhosttyFitAddon,
   Ghostty,
   IDisposable,
+  ITerminalAddon,
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
@@ -117,9 +118,9 @@ export async function createGhosttyTerminal(
       ghostty: runtime.ghostty,
     });
     const fitAddon = new runtime.FitAddon();
-    terminal.loadAddon(fitAddon);
-    terminal.open(options.parent);
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
+    terminal.loadAddon(controller.addon);
+    terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
     options.onStatus?.({ state: "ready" });
@@ -151,6 +152,7 @@ export async function createGhosttyTerminal(
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
+  readonly addon: ITerminalAddon;
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
@@ -167,6 +169,16 @@ class BrowserTerminalController implements GhosttyTerminalController {
   ) {
     this.terminal = terminal;
     this.fitAddon = fitAddon;
+    let released = false;
+    this.addon = {
+      activate: (target) => fitAddon.activate(target),
+      dispose: () => {
+        if (!released) {
+          released = true;
+          fitAddon.dispose();
+        }
+      },
+    };
     this.currentReadOnly = readOnly;
     this.options = options;
   }
@@ -276,7 +288,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
       abortSubscription,
       this.inputSubscription,
       this.resizeSubscription,
-      this.fitAddon,
+      this.addon,
       this.terminal,
     ]) {
       try {

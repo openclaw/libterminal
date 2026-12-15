@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Release the fit addon and terminal when loading the addon or opening the renderer fails.
+
 - Remove the renderer abort listener from its original signal and release renderer handles even if listener removal fails.
 
 - Settle pending WebSocket control checks on close so an unresolved verifier cannot keep queued input or bridge completion waiting.

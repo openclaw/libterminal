@@ -78,6 +78,69 @@ describe("createGhosttyTerminal", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it("releases an addon once when Ghostty also disposes loaded addons", async () => {
+    const ghostty = await import("ghostty-web");
+    const failure = new Error("open failed");
+    const released: string[] = [];
+    class Terminal extends ghostty.Terminal {
+      open() {
+        throw failure;
+      }
+      dispose() {
+        super.dispose();
+        released.push("terminal");
+      }
+    }
+    class FitAddon extends ghostty.FitAddon {
+      dispose() {
+        released.push("addon");
+        if (released.length > 1) {
+          throw new Error("addon disposed twice");
+        }
+        super.dispose();
+      }
+    }
+    await expect(
+      createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {} as never, Terminal, FitAddon },
+      }),
+    ).rejects.toMatchObject({ cause: failure });
+    expect(released).toEqual(["addon", "terminal"]);
+  });
+
+  it.each(["loadAddon", "open"])("releases both renderer handles if %s throws", async (phase) => {
+    const failure = new Error(phase);
+    const released: string[] = [];
+    class Terminal extends TestGhosttyTerminal {
+      loadAddon() {
+        if (phase === "loadAddon") {
+          throw failure;
+        }
+      }
+      open() {
+        if (phase === "open") {
+          throw failure;
+        }
+      }
+      dispose() {
+        released.push("terminal");
+      }
+    }
+    class FitAddon extends TestGhosttyFitAddon {
+      dispose() {
+        released.push("addon");
+        throw new Error("cleanup failed");
+      }
+    }
+    const created = createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtime: { ghostty: {}, Terminal, FitAddon } as never,
+    });
+    await expect(created).rejects.toMatchObject({ cause: failure });
+    expect(released).toEqual(["addon", "terminal"]);
+  });
+
   it.each(["dispose", "startup"])(
     "releases every renderer handle after a %s failure",
     async (when) => {
