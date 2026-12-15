@@ -3,11 +3,22 @@ import {
   collectTerminalOutput,
   createFakeTerminalDuplex,
   ManualClock,
+  LIBTERMINAL_EXPORTS,
   terminalBytes,
   terminalText,
 } from "../src/testing.js";
 
 describe("testing helpers", () => {
+  it("keeps the published entrypoint list stable across consumers", () => {
+    const entry = LIBTERMINAL_EXPORTS[0];
+    try {
+      expect(Reflect.set(LIBTERMINAL_EXPORTS, 0, "replacement")).toBe(false);
+      expect(LIBTERMINAL_EXPORTS[0]).toBe("@openclaw/libterminal");
+    } finally {
+      Reflect.set(LIBTERMINAL_EXPORTS, 0, entry);
+    }
+  });
+
   it("records owned copies of Buffer writes", async () => {
     const terminal = createFakeTerminalDuplex();
     const source = Buffer.from("_input_").subarray(1, 6);

@@ -8,7 +8,7 @@ import {
   type WebSocketPayload,
 } from "./worker.js";
 
-export const LIBTERMINAL_EXPORTS = [
+export const LIBTERMINAL_EXPORTS = Object.freeze([
   "@openclaw/libterminal",
   "@openclaw/libterminal/protocol",
   "@openclaw/libterminal/stream",
@@ -17,7 +17,7 @@ export const LIBTERMINAL_EXPORTS = [
   "@openclaw/libterminal/worker",
   "@openclaw/libterminal/worker-assets",
   "@openclaw/libterminal/testing",
-] as const;
+] as const);
 
 export type FakeTerminalDuplex = TerminalDuplex & {
   readonly writes: Uint8Array[];

@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep the published entrypoint list stable when shared among testing helpers.
+
 - Keep the exported terminal wire tags and subscription flags immutable across package consumers.
 
 - Recheck stdio interruption after host property reads and before invoking terminal write or resize callbacks.
