@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Release a batch timer if registering it flushes or stops its batch, while preserving the timer for any replacement batch.
+
 - Honor batch flush intervals longer than the maximum native timer delay and cancel the pending wake when a clock read flushes or stops the publisher.
 
 - Preserve inherited status and status text when building Worker asset responses, and read caller headers once.
