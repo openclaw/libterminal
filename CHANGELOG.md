@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Skip the hub open callback when sending Hello closes or replaces the connection.
+
 - Preserve fit addon identity and its original disposer when a browser runtime declares who owns the addon after loading.
 
 - Count acknowledged output bytes before a WebSocket send can transfer the buffer.

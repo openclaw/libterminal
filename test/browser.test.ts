@@ -1063,6 +1063,45 @@ describe("TerminalHubClient", () => {
     client.close();
   });
 
+  it.each(["close", "replace", "send failure", "error closes"] as const)(
+    "only announces the current connection after a hello %s",
+    (mode) => {
+      const socket = new TestTerminalHubSocket();
+      const replacement = new TestTerminalHubSocket();
+      const sockets = [socket, replacement];
+      const events: string[] = [];
+      const failure = new Error("hello failed");
+      const client = new TerminalHubClient({
+        url: "wss://terminal.example",
+        socketFactory: () => sockets.shift()!,
+        onOpen: () => events.push("open"),
+        onClose: () => events.push("close"),
+        onError: (error) => {
+          events.push(error === failure ? "send error" : "unexpected error");
+          if (mode === "error closes") client.close();
+        },
+      });
+      socket.send = () => {
+        if (mode === "send failure" || mode === "error closes") throw failure;
+        socket.emitClose();
+        if (mode === "replace") client.connect();
+      };
+      client.connect();
+      socket.open();
+      if (mode === "send failure") {
+        expect(events).toEqual(["send error", "open"]);
+      } else if (mode === "error closes") {
+        expect(events).toEqual(["send error", "close"]);
+      } else {
+        expect(events).toEqual(["close"]);
+        if (mode === "replace") {
+          replacement.open();
+          expect(events).toEqual(["close", "open"]);
+        }
+      }
+    },
+  );
+
   it("sends the protocol hello and delivers decoded frames in order", async () => {
     const socket = new TestTerminalHubSocket();
     const frames: Array<{ sessionId: string; payload: string }> = [];
