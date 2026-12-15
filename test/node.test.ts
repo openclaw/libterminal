@@ -1028,8 +1028,13 @@ describe("attachLocalStdio", () => {
 
   it("suppresses iterator cleanup failures after an abort", async () => {
     const controller = new AbortController();
-    const returned = vi.fn(async () => {
-      throw new Error("iterator cleanup failed");
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected promise method access");
+    });
+    const returned = vi.fn(() => {
+      const result = Promise.reject(new Error("iterator cleanup failed"));
+      Reflect.defineProperty(result, "catch", { get: readCatch });
+      return result;
     });
     const output = {
       [Symbol.asyncIterator]: () => ({
@@ -1047,6 +1052,7 @@ describe("attachLocalStdio", () => {
     await expect(attached).resolves.toBeUndefined();
     await Promise.resolve();
     expect(returned).toHaveBeenCalledOnce();
+    expect(readCatch).not.toHaveBeenCalled();
   });
 
   it("closes the output iterator when stdout fails", async () => {

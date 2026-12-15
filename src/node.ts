@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, AbortWaiter } from "./abort.js";
+import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
@@ -536,7 +536,7 @@ export async function attachLocalStdio(
       if (output && !outputCompleted) {
         const returned = output.return?.();
         if (signal?.aborted) {
-          void Promise.resolve(returned).catch(noop);
+          void ignoreCleanupFailure(returned);
         } else {
           await waitForCleanup(Promise.resolve(returned));
         }

@@ -518,10 +518,12 @@ describe("attachTerminalStream", () => {
         throw new Error("unexpected promise method access");
       });
       const returned = vi.fn(() => {
-        if (cleanup === "pending") return new Promise<never>(() => {});
-        const result = Promise.reject<never>(new Error("return failed"));
+        if (cleanup === "pending") {
+          return new Promise<never>(() => {});
+        }
+        const result = Promise.reject(new Error("return failed"));
         if (cleanup === "throwing catch getter") {
-          Object.defineProperty(result, "catch", { get: readCatch });
+          Reflect.defineProperty(result, "catch", { get: readCatch });
         }
         return result;
       });
