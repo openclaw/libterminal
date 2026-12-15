@@ -139,6 +139,66 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it.each(["read data callback", "read resize callback", "read columns", "stale event"])(
+    "stops renderer delivery during %s",
+    async (step) => {
+      let data!: (value: string) => void;
+      let resize!: (size: { cols: number; rows: number }) => void;
+      const delivered = vi.fn();
+      const abort = new AbortController();
+      class Terminal extends TestGhosttyTerminal {
+        onData(cb: typeof data) {
+          data = cb;
+          return { dispose() {} };
+        }
+        onResize(cb: typeof resize) {
+          resize = cb;
+          return { dispose() {} };
+        }
+      }
+      await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        readOnly: false,
+        autoFit: false,
+        signal: abort.signal,
+        get onData() {
+          abort.abort();
+          return delivered;
+        },
+        get onResize() {
+          abort.abort();
+          return delivered;
+        },
+      });
+      if (step === "read data callback") {
+        data("late");
+      } else {
+        if (step === "stale event") {
+          abort.abort();
+        }
+        resize({
+          get cols() {
+            if (abort.signal.aborted) {
+              throw new Error("stale columns");
+            }
+            if (step === "read columns") {
+              abort.abort();
+            }
+            return 80;
+          },
+          get rows() {
+            if (abort.signal.aborted) {
+              throw new Error("stale rows");
+            }
+            return 24;
+          },
+        });
+      }
+      expect(delivered).not.toHaveBeenCalled();
+    },
+  );
+
   it("preserves abort reasons raised while Ghostty is loading", async () => {
     const controller = new AbortController();
     const reason = new Error("cancelled by caller");

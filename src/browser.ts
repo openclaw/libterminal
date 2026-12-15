@@ -176,13 +176,30 @@ class BrowserTerminalController implements GhosttyTerminalController {
 
   start(): void {
     this.inputSubscription = this.terminal.onData((data) => {
-      if (!this.disposed && !this.currentReadOnly) {
-        this.options.onData?.(textEncoder.encode(data));
+      if (this.disposed || this.currentReadOnly) {
+        return;
+      }
+      const onData = this.options.onData;
+      if (onData && !this.disposed && !this.currentReadOnly) {
+        Reflect.apply(onData, this.options, [textEncoder.encode(data)]);
       }
     });
-    this.resizeSubscription = this.terminal.onResize(({ cols, rows }) => {
-      if (!this.disposed) {
-        this.options.onResize?.({ columns: cols, rows });
+    this.resizeSubscription = this.terminal.onResize((event) => {
+      if (this.disposed) {
+        return;
+      }
+      // A host event or options accessor can dispose the terminal during dispatch.
+      const columns = event.cols;
+      if (this.disposed) {
+        return;
+      }
+      const rows = event.rows;
+      if (this.disposed) {
+        return;
+      }
+      const onResize = this.options.onResize;
+      if (onResize && !this.disposed) {
+        Reflect.apply(onResize, this.options, [{ columns, rows }]);
       }
     });
     if (this.options.size) {
