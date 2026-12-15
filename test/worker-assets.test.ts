@@ -169,7 +169,9 @@ describe("Worker Ghostty assets", () => {
       },
       {
         getOwnPropertyDescriptor(target, key) {
-          if (key === "status") throw new Error("later descriptor");
+          if (key === "status") {
+              throw new Error("later descriptor");
+            }
           return Reflect.getOwnPropertyDescriptor(target, key);
         },
       },
