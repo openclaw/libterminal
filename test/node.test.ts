@@ -180,6 +180,27 @@ describe("spawnLocalPty", () => {
     expect(fake.kills).toEqual([undefined]);
   });
 
+  it("keeps empty PTY notifications out of the byte queue", async () => {
+    const fake = new FakePtyDriver();
+    let callbacks = 0;
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      driver: fake,
+      outputBufferBytes: 1,
+      onOutput: () => {
+        callbacks++;
+      },
+    });
+    for (let i = 0; i < 64; i++) {
+      fake.emitData("");
+    }
+    fake.emitData("x");
+    fake.emitExit(0, 0);
+    expect(await collectTerminalOutput(session.output)).toEqual([Uint8Array.of(120)]);
+    expect(callbacks).toBe(65);
+  });
+
   it("bounds queued PTY output and preserves split UTF-8 input", async () => {
     const fake = new FakePtyDriver();
     const dropped: number[] = [];

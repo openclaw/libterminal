@@ -159,9 +159,11 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
         return;
       }
       const bytes = textEncoder.encode(data);
-      const droppedBytes = output.enqueue(bytes, "drop-oldest");
-      if (droppedBytes > 0) {
-        options.onOutputDrop?.(droppedBytes);
+      if (bytes.length > 0) {
+        const droppedBytes = output.enqueue(bytes, "drop-oldest");
+        if (droppedBytes > 0) {
+          options.onOutputDrop?.(droppedBytes);
+        }
       }
       options.onOutput?.(bytes.slice());
     });

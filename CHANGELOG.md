@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Omit empty PTY notifications from the output iterator so they cannot accumulate outside its byte limit. The output callback still receives each notification.
+
 - Preserve pending output reads and buffered chunks when byte capture fails.
 
 - Use the actual byte view for replay tails, subscriber capacity and batch flush thresholds, including typed arrays with custom properties.
