@@ -61,6 +61,23 @@ export function textDecoderInput(bytes: Uint8Array): Uint8Array {
   return length === 0 ? new Uint8Array() : new Uint8Array(byteWindow(bytes, length));
 }
 
+export function createStreamingTextDecoder(): (chunk?: Uint8Array) => string {
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  let atStart = true;
+  return (chunk) => {
+    const text =
+      chunk === undefined
+        ? decoder.decode()
+        : decoder.decode(textDecoderInput(chunk), { stream: true });
+    // Track the first decoded character across chunks, including replacement characters.
+    const skipBOM = atStart && text.startsWith("\uFEFF");
+    if (chunk === undefined || text.length > 0) {
+      atStart = chunk === undefined;
+    }
+    return skipBOM ? text.slice(1) : text;
+  };
+}
+
 function hostBufferPrototype(): object | undefined {
   try {
     const factory: unknown = Reflect.get(globalThis, "Buffer");

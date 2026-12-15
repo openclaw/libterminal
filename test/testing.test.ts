@@ -9,6 +9,27 @@ import {
 } from "../src/testing.js";
 
 describe("testing helpers", () => {
+  it("strips only an initial UTF-8 BOM at every chunk boundary", () => {
+    const bom = [0xef, 0xbb, 0xbf];
+    const cases: [number[], string][] = [
+      [bom, ""],
+      [[...bom, ...bom], "\uFEFF"],
+      [[0xe7, ...bom], "\uFFFD\uFEFF"],
+      [[0xe7, 0x41, ...bom], "\uFFFDA\uFEFF"],
+      [[0xf0, 0x9f, ...bom, 0x41], "\uFFFD\uFEFFA"],
+    ];
+    for (const [values, expected] of cases) {
+      const bytes = Uint8Array.from(values);
+      for (let i = 0; i <= bytes.length; i++) {
+        for (let j = i; j <= bytes.length; j++) {
+          expect(
+            terminalText([bytes.subarray(0, i), bytes.subarray(i, j), bytes.subarray(j)]),
+          ).toBe(expected);
+        }
+      }
+    }
+  });
+
   it("keeps the published entrypoint list stable across consumers", () => {
     const entry = LIBTERMINAL_EXPORTS[0];
     try {

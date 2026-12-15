@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep a non-leading byte-order mark after malformed UTF-8 when `terminalText` decodes split chunks.
+
 - Preserve split UTF-8 characters when `terminalText` reads resizable byte windows in a browser.
 
 - Decode session IDs and JSON payloads from resizable byte buffers in browsers. Decoded terminal payloads retain their original backing buffer.
