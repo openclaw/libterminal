@@ -306,6 +306,7 @@ export class BatchPublisher {
   private chunks: Uint8Array[] = [];
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private shortTimers?: { handles: Set<ReturnType<typeof setTimeout>>; fired: boolean };
   private pending: Promise<void> = Promise.resolve();
   private stopFlush?: Promise<void>;
   private failureReported = false;
@@ -372,43 +373,23 @@ export class BatchPublisher {
       );
       return;
     }
-    if (this.timer !== undefined) {
+    if (this.timer !== undefined || this.shortTimers?.handles.size) {
       return;
     }
+    const interval = this.flushIntervalMs;
+    if (interval <= maxTimerDelay) {
+      this.armShortTimer(interval);
+      return;
+    }
+
     const flush = () => {
+      this.timer = undefined;
       void runPublisherAction(
         () => this.flush(),
         (error) => this.reportFailure(error),
       );
     };
-    const interval = this.flushIntervalMs;
     const batch = this.chunks;
-    if (interval <= maxTimerDelay) {
-      let handle: ReturnType<typeof setTimeout> | undefined;
-      let fired = false;
-      handle = setTimeout(() => {
-        fired = true;
-        if (this.chunks !== batch || (handle !== undefined && this.timer !== handle)) {
-          return;
-        }
-        if (handle !== undefined) {
-          this.timer = undefined;
-        }
-        flush();
-      }, interval);
-      if (fired || this.chunks !== batch) {
-        clearTimeout(handle);
-        return;
-      }
-      // A nested write to this batch may have armed a later deadline.
-      const nested = this.timer;
-      this.timer = handle;
-      if (nested !== undefined && nested !== handle) {
-        clearTimeout(nested);
-      }
-      return;
-    }
-
     // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
     let started: number;
     const arm = (delay: number) => {
@@ -429,7 +410,6 @@ export class BatchPublisher {
           return;
         }
         if (remaining <= 0) {
-          this.timer = undefined;
           flush();
         } else {
           arm(Math.min(maxTimerDelay, Math.ceil(remaining)));
@@ -452,6 +432,38 @@ export class BatchPublisher {
         this.clearTimer();
       }
       throw error;
+    }
+  }
+
+  private armShortTimer(interval: number): void {
+    // Reentrant registrations can reach the host in either order.
+    const batch = this.chunks;
+    const group = (this.shortTimers ??= { handles: new Set(), fired: false });
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    let delivered = false;
+    handle = setTimeout(() => {
+      delivered = true;
+      if (this.shortTimers !== group || group.fired) {
+        return;
+      }
+      group.fired = true;
+      if (handle !== undefined) {
+        group.handles.delete(handle);
+      }
+      void runPublisherAction(
+        () => {
+          this.clearTimer();
+          return this.chunks === batch ? this.flush() : Promise.resolve();
+        },
+        (error) => this.reportFailure(error),
+      );
+    }, interval);
+    if (!delivered) {
+      if (this.shortTimers === group && !group.fired) {
+        group.handles.add(handle);
+      } else {
+        clearTimeout(handle);
+      }
     }
   }
 
@@ -525,6 +537,17 @@ export class BatchPublisher {
   }
 
   private clearTimer(): void {
+    const group = this.shortTimers;
+    if (group) {
+      for (const handle of group.handles) {
+        clearTimeout(handle);
+        group.handles.delete(handle);
+      }
+      if (this.shortTimers === group) {
+        this.shortTimers = undefined;
+      }
+      return;
+    }
     if (this.timer === undefined) {
       return;
     }
