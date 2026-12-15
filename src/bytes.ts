@@ -1,4 +1,4 @@
-const resizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable")?.get;
+const resizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
 const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!;
 
 // TypedArray.set copies the internal element count even if an instance shadows length.
@@ -46,12 +46,12 @@ export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
 
 // Web TextDecoder implementations can reject resizable or growable backing stores.
 export function textDecoderInput(bytes: Uint8Array): Uint8Array {
-  if (!resizable || !ArrayBuffer.isView(bytes)) {
+  if (!resizable?.get || !ArrayBuffer.isView(bytes)) {
     return bytes;
   }
   const buffer = fieldsOf(bytes).buffer.get!.call(bytes);
   try {
-    if (!resizable.call(buffer)) {
+    if (!resizable.get.call(buffer)) {
       return bytes;
     }
   } catch {
