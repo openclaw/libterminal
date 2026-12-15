@@ -108,7 +108,7 @@ describe("terminal protocol v2", () => {
       payload: Uint8Array.of(1, 2),
     });
     const shared = new Growable(frame.length, { maxByteLength: frame.length + 4 });
-    class TrackingView extends Uint8Array {
+    class TrackingView extends Uint8Array<SharedArrayBuffer> {
       constructor(buffer: SharedArrayBuffer, offset = 0) {
         super(buffer, offset);
       }
