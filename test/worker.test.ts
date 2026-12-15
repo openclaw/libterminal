@@ -363,6 +363,59 @@ describe("bridgeWebSockets", () => {
     },
   );
 
+  it.each(["left", "right"])(
+    "closes the healthy peer when the %s startup recheck throws",
+    (side) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const [closed, open] = side === "left" ? [left, right] : [right, left];
+      const remaining = closeOnLastListener(open);
+      const failure = new Error("closed socket lost its host");
+      let reads = 0;
+      Object.defineProperty(closed, "readyState", {
+        get() {
+          if (reads++ === 0) return 3;
+          throw failure;
+        },
+      });
+      let observed: unknown;
+      try {
+        bridgeWebSockets(left, right);
+      } catch (error) {
+        observed = error;
+      }
+      expect(observed).toBe(failure);
+      expect(open.closed).toEqual({ code: 1000, reason: "peer closed" });
+      expect(remaining()).toBe(0);
+    },
+  );
+
+  it("inspects both startup sockets and preserves the first thrown value", () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const reads: string[] = [];
+    for (const [socket, side] of [
+      [left, "left"],
+      [right, "right"],
+    ] as const) {
+      Object.defineProperty(socket, "readyState", {
+        get() {
+          reads.push(side);
+          if (reads.length === 1) return 3;
+          throw side === "left" ? undefined : "right failure";
+        },
+      });
+    }
+    let observed: unknown = "no failure";
+    try {
+      bridgeWebSockets(left, right);
+    } catch (error) {
+      observed = error;
+    }
+    expect(observed).toBeUndefined();
+    expect(reads).toEqual(["left", "left", "right"]);
+  });
+
   it("waits for a closing socket so its close metadata reaches the peer", async () => {
     const left = new FakeWebSocket();
     left.readyState = 2;

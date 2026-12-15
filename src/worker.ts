@@ -118,7 +118,7 @@ export function bridgeWebSockets(
   const close = (code = 1000, reason = "bridge closed") => {
     stop(() => {
       const sanitized = sanitizeReason(reason);
-      closePair(left, right, code, () => sanitized);
+      closeSockets([left, right], code, () => sanitized);
     });
   };
 
@@ -295,12 +295,17 @@ export function bridgeWebSockets(
     listeners.add(right, "error", onRightError);
 
     if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
-      const leftClosed = left.readyState >= WEB_SOCKET_CLOSED;
-      const rightClosed = right.readyState >= WEB_SOCKET_CLOSED;
+      const peers: WebSocketLike[] = [];
+      const failures: unknown[] = [];
+      for (const socket of [left, right]) {
+        try {
+          if (!(socket.readyState >= WEB_SOCKET_CLOSED)) peers.push(socket);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
       const closeOpenPeers = () =>
-        closePair(leftClosed ? undefined : left, rightClosed ? undefined : right, 1000, () =>
-          sanitizeReason("peer closed"),
-        );
+        closeSockets(peers, 1000, () => sanitizeReason("peer closed"), failures);
       // A readiness getter may already have stopped the bridge during startup.
       if (stopped) {
         closeOpenPeers();
@@ -419,25 +424,22 @@ function closePeer(
   }
 }
 
-function closePair(
-  left: WebSocketLike | undefined,
-  right: WebSocketLike | undefined,
+function closeSockets(
+  sockets: WebSocketLike[],
   code: number,
   reason: () => string,
+  failures: unknown[] = [],
 ): void {
-  let failure: { error: unknown } | undefined;
-  for (const socket of [left, right]) {
+  for (const socket of sockets) {
     try {
-      if (socket && canClose(socket)) {
+      if (canClose(socket)) {
         safeClose(socket, code, reason());
       }
     } catch (error) {
-      failure ??= { error };
+      failures.push(error);
     }
   }
-  if (failure) {
-    throw failure.error;
-  }
+  if (failures.length > 0) throw failures[0];
 }
 
 function canClose(socket: WebSocketLike): boolean {
