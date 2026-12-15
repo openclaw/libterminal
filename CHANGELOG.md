@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Ignore renderer input and resize callbacks already in dispatch when a terminal is disposed.
+
 - Keep the default Ghostty runtime distinct from explicit WASM URLs and resolve relative browser URLs against the document base when the request starts.
 
 - Frame and copy the same payload extent even when the typed array shadows its length or a shared buffer grows concurrently. Reject lengths that do not fit the wire field.

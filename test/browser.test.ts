@@ -98,6 +98,47 @@ describe("createGhosttyTerminal", () => {
     expect(statuses).toEqual(phase === "ready" ? ["loading", "ready"] : ["loading"]);
   });
 
+  it.each(["data", "resize"])(
+    "ignores an already-dispatched %s callback after disposal",
+    async (event) => {
+      const emitter = new EventEmitter();
+      const abort = new AbortController();
+      emitter.once(event, () => abort.abort());
+      class Terminal extends TestGhosttyTerminal {
+        onData(handler: (data: string) => void) {
+          emitter.on("data", handler);
+          return {
+            dispose: () => {
+              emitter.off("data", handler);
+            },
+          };
+        }
+        onResize(handler: (size: { cols: number; rows: number }) => void) {
+          emitter.on("resize", handler);
+          return {
+            dispose: () => {
+              emitter.off("resize", handler);
+            },
+          };
+        }
+      }
+      const onData = vi.fn();
+      const onResize = vi.fn();
+      await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        signal: abort.signal,
+        onData,
+        onResize,
+        readOnly: false,
+        autoFit: false,
+      });
+      emitter.emit(event, event === "data" ? "late" : { cols: 80, rows: 24 });
+      expect(onData).not.toHaveBeenCalled();
+      expect(onResize).not.toHaveBeenCalled();
+    },
+  );
+
   it("preserves abort reasons raised while Ghostty is loading", async () => {
     const controller = new AbortController();
     const reason = new Error("cancelled by caller");
@@ -1011,11 +1052,11 @@ class TestGhosttyTerminal {
 
   open(): void {}
 
-  onData(): { dispose(): void } {
+  onData(_listener: (data: string) => void): { dispose(): void } {
     return { dispose: () => undefined };
   }
 
-  onResize(): { dispose(): void } {
+  onResize(_listener: (size: { cols: number; rows: number }) => void): { dispose(): void } {
     return { dispose: () => undefined };
   }
 

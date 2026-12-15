@@ -176,12 +176,14 @@ class BrowserTerminalController implements GhosttyTerminalController {
 
   start(): void {
     this.inputSubscription = this.terminal.onData((data) => {
-      if (!this.currentReadOnly) {
+      if (!this.disposed && !this.currentReadOnly) {
         this.options.onData?.(textEncoder.encode(data));
       }
     });
     this.resizeSubscription = this.terminal.onResize(({ cols, rows }) => {
-      this.options.onResize?.({ columns: cols, rows });
+      if (!this.disposed) {
+        this.options.onResize?.({ columns: cols, rows });
+      }
     });
     if (this.options.size) {
       this.resize(this.options.size);
