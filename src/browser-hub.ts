@@ -65,27 +65,28 @@ export class TerminalHubClient {
 
   connect(): void {
     if (this.setupRequests) {
-      this.setupRequests.push(() => this.connect());
+      this.setupRequests.push(() => this.connectSocket());
       return;
     }
-    this.closedByCaller = false;
-    if (this.socket && this.socket.readyState < WEB_SOCKET_CLOSING) {
-      return;
-    }
-    this.clearReconnectTimer();
     const requests: Array<() => void> = [];
     this.setupRequests = requests;
     try {
       this.connectSocket();
     } finally {
-      this.setupRequests = undefined;
+      // Synchronous callbacks append behind requests already waiting in this turn.
       for (const request of requests) {
         this.notify(request);
       }
+      this.setupRequests = undefined;
     }
   }
 
   private connectSocket(): void {
+    this.closedByCaller = false;
+    if (this.socket && this.socket.readyState < WEB_SOCKET_CLOSING) {
+      return;
+    }
+    this.clearReconnectTimer();
     let socket: TerminalHubWebSocket;
     try {
       socket = (this.options.socketFactory ?? defaultTerminalHubSocketFactory)(this.resolveUrl());
@@ -157,12 +158,18 @@ export class TerminalHubClient {
   }
 
   close(code = 1000, reason = "terminal hub closed"): void {
-    this.closedByCaller = true;
-    this.clearReconnectTimer();
     if (this.setupRequests) {
-      this.setupRequests.push(() => this.close(code, reason));
+      this.closedByCaller = true;
+      this.clearReconnectTimer();
+      this.setupRequests.push(() => this.closeSocket(code, reason));
       return;
     }
+    this.closeSocket(code, reason);
+  }
+
+  private closeSocket(code: number, reason: string): void {
+    this.closedByCaller = true;
+    this.clearReconnectTimer();
     const socket = this.socket;
     if (!socket || socket.readyState >= WEB_SOCKET_CLOSING) {
       return;

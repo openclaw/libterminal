@@ -779,6 +779,53 @@ describe("TerminalHubClient", () => {
     },
   );
 
+  it("applies a close from onClose after an already queued reconnect", () => {
+    const first = new TestTerminalHubSocket();
+    const next = new TestTerminalHubSocket();
+    const factory = vi
+      .fn(() => next)
+      .mockImplementationOnce(() => {
+        client.close();
+        client.connect();
+        return first;
+      });
+    const onClose = vi.fn().mockImplementationOnce(() => client.close());
+    const client = new TerminalHubClient({
+      url: "ws://example.test",
+      socketFactory: factory,
+      onClose,
+    });
+    client.connect();
+    expect([first.readyState, next.readyState]).toEqual([3, 3]);
+    expect([first.listenerCount, next.listenerCount]).toEqual([0, 0]);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs a connect from a replacement factory after an already queued close", () => {
+    const first = new TestTerminalHubSocket();
+    const second = new TestTerminalHubSocket();
+    const third = new TestTerminalHubSocket();
+    const factory = vi
+      .fn(() => third)
+      .mockImplementationOnce(() => {
+        client.close();
+        client.connect();
+        client.close();
+        return first;
+      })
+      .mockImplementationOnce(() => {
+        client.connect();
+        return second;
+      });
+    const client = new TerminalHubClient({ url: "ws://example.test", socketFactory: factory });
+    client.connect();
+    expect([first.readyState, second.readyState, third.readyState]).toEqual([3, 3, 0]);
+    expect(factory).toHaveBeenCalledTimes(3);
+    third.open();
+    expect(client.isOpen).toBe(true);
+    expect(third.sent).toHaveLength(1);
+  });
+
   it("delivers the acquisition error before running a queued connection attempt", () => {
     const socket = new TestTerminalHubSocket();
     const failure = new Error("socket unavailable");
