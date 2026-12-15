@@ -32,6 +32,27 @@ describe("terminal protocol v2", () => {
     expect(hex(encodeTerminalFrame({ type: TerminalMessageType.Ping }))).toBe(vectors.pingFrame);
   });
 
+  it("round-trips each wire type at its exact byte limits and rejects every truncated prefix", () => {
+    for (const type of Object.values(TerminalMessageType)) {
+      for (const sessionId of ["", "\0", "\uFEFF", "a界🦊"]) {
+        const payload = Uint8Array.of(9, 0, 255, 7).subarray(1, 3);
+        const idLength = new TextEncoder().encode(sessionId).length;
+        const limits = {
+          maxSessionIdBytes: idLength,
+          maxFrameBytes: 12 + idLength + payload.length,
+        };
+        const params = { type, sessionId, payload };
+        const encoded = encodeTerminalFrame(params, limits);
+        expect(encoded.byteLength).toBe(limits.maxFrameBytes);
+        expect(decodeTerminalFrame(encoded, limits)).toEqual(params);
+        for (let length = 0; length < encoded.length; length++) {
+          expect(tryDecodeTerminalFrame(encoded.subarray(0, length), limits)).toBeNull();
+        }
+        expect(tryDecodeTerminalFrame(encoded, { maxFrameBytes: encoded.length - 1 })).toBeNull();
+      }
+    }
+  });
+
   it("matches the canonical control payload vectors", () => {
     expect(
       hex(
