@@ -346,6 +346,23 @@ describe("bridgeWebSockets", () => {
     expect(checks).toBe(0);
   });
 
+  it.each(["left", "right"])(
+    "closes the open peer before releasing an already-closed %s bridge",
+    async (side) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const [closed, open] = side === "left" ? [left, right] : [right, left];
+      closed.readyState = 3;
+      const remaining = closeOnLastListener(open);
+      const bridge = bridgeWebSockets(left, right);
+
+      await bridge.completed;
+      expect(open.closed).toEqual({ code: 1000, reason: "peer closed" });
+      expect(closed.closed).toBeUndefined();
+      expect(remaining()).toBe(0);
+    },
+  );
+
   it("waits for a closing socket so its close metadata reaches the peer", async () => {
     const left = new FakeWebSocket();
     left.readyState = 2;

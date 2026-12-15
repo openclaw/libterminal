@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Close an open WebSocket peer before releasing its listeners when the other socket is already closed at startup.
+
 - Preserve caller and error close metadata when releasing the last bridge listener would close a socket. Attempt both sockets even if one readiness getter throws.
 
 - Retire the WebSocket bridge before forwarding a peer close so a reentrant close is delivered once and completion settles if peer inspection throws.

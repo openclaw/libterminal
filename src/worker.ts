@@ -116,7 +116,10 @@ export function bridgeWebSockets(
   };
 
   const close = (code = 1000, reason = "bridge closed") => {
-    stop(() => closePair(left, right, code, sanitizeReason(reason)));
+    stop(() => {
+      const sanitized = sanitizeReason(reason);
+      closePair(left, right, code, () => sanitized);
+    });
   };
 
   const fail = (error: unknown) => {
@@ -294,12 +297,15 @@ export function bridgeWebSockets(
     if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
       const leftClosed = left.readyState >= WEB_SOCKET_CLOSED;
       const rightClosed = right.readyState >= WEB_SOCKET_CLOSED;
-      stop();
-      if (!leftClosed) {
-        closePeer({ code: 1000, reason: "peer closed" }, left, sanitizeReason);
-      }
-      if (!rightClosed) {
-        closePeer({ code: 1000, reason: "peer closed" }, right, sanitizeReason);
+      const closeOpenPeers = () =>
+        closePair(leftClosed ? undefined : left, rightClosed ? undefined : right, 1000, () =>
+          sanitizeReason("peer closed"),
+        );
+      // A readiness getter may already have stopped the bridge during startup.
+      if (stopped) {
+        closeOpenPeers();
+      } else {
+        stop(closeOpenPeers);
       }
     } else if (
       left.readyState < WEB_SOCKET_CLOSING &&
@@ -413,12 +419,17 @@ function closePeer(
   }
 }
 
-function closePair(left: WebSocketLike, right: WebSocketLike, code: number, reason: string): void {
+function closePair(
+  left: WebSocketLike | undefined,
+  right: WebSocketLike | undefined,
+  code: number,
+  reason: () => string,
+): void {
   let failure: { error: unknown } | undefined;
   for (const socket of [left, right]) {
     try {
-      if (canClose(socket)) {
-        safeClose(socket, code, reason);
+      if (socket && canClose(socket)) {
+        safeClose(socket, code, reason());
       }
     } catch (error) {
       failure ??= { error };
