@@ -86,10 +86,7 @@ export function hasArrayBuffer(value: unknown): value is { arrayBuffer(): Promis
   );
 }
 
-export function concatenateBytes(
-  chunks: readonly Uint8Array[],
-  byteLength = chunks.reduce((total, chunk) => total + chunk.byteLength, 0),
-): Uint8Array {
+export function concatenateBytes(chunks: readonly Uint8Array[], byteLength: number): Uint8Array {
   if (chunks.length === 1) {
     return chunks[0];
   }

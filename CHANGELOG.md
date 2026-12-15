@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Decode iterated terminal text before the producer can reuse a chunk, preserving UTF-8 characters across chunk boundaries.
+
 - Capture the actual byte window of typed arrays and DataViews in browser and Worker WebSocket adapters, including foreign-realm inputs.
 
 - Decode frames and fixed-size control payloads from their actual byte ranges, including offset views and buffers with custom properties.

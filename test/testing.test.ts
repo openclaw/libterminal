@@ -52,6 +52,17 @@ describe("testing helpers", () => {
     expect(terminalText(await collectTerminalOutput(terminal.output))).toBe("first");
   });
 
+  it("decodes each yielded chunk before the producer reuses its storage", () => {
+    const byte = new Uint8Array(1);
+    function* stream() {
+      for (const value of terminalBytes("\uFEFFa€b")) {
+        byte[0] = value;
+        yield byte;
+      }
+    }
+    expect(terminalText(stream())).toBe("a€b");
+  });
+
   it("collects a stable snapshot when a source reuses a Buffer", async () => {
     const buffer = Buffer.from("one");
     async function* source() {
