@@ -34,18 +34,15 @@ function assetResponseInit(init: ResponseInit | undefined, headers: Headers): Re
   // Retain Worker-specific enumerable options while skipping the headers already validated above.
   const options: Record<PropertyKey, unknown> = Object.create(null);
   for (const key of Reflect.ownKeys(init)) {
-    if (key !== "headers" && Object.prototype.propertyIsEnumerable.call(init, key)) {
+    if (key === "headers" || key === "status" || key === "statusText") {
+      continue;
+    }
+    if (Object.prototype.propertyIsEnumerable.call(init, key)) {
       options[key] = Reflect.get(init, key);
     }
   }
-  // ResponseInit members may be non-enumerable or inherited, including on a native Response.
-  if (!Object.hasOwn(options, "status")) {
-    options.status = init.status;
-  }
-  if (!Object.hasOwn(options, "statusText")) {
-    options.statusText = init.statusText;
-  }
-  return { ...options, headers };
+  // Read dictionary members in platform order on the caller's original receiver.
+  return Object.assign(options, { headers, status: init.status, statusText: init.statusText });
 }
 
 function decodedAsset(pathname: string, base64: string): Uint8Array<ArrayBuffer> {

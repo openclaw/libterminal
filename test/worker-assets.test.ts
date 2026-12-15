@@ -76,6 +76,25 @@ describe("Worker Ghostty assets", () => {
     expect(init.headers.get("content-type")).toBe("text/plain");
   });
 
+  it("reads inherited status before an own status text getter", () => {
+    class Policy {
+      accepted = false;
+      get status() {
+        this.accepted = true;
+        return 202;
+      }
+    }
+    const init = Object.defineProperty(new Policy(), "statusText", {
+      enumerable: true,
+      get(this: Policy) {
+        return this.accepted ? "Accepted" : "Pending";
+      },
+    });
+    const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init);
+    expect(response?.status).toBe(202);
+    expect(response?.statusText).toBe("Accepted");
+  });
+
   it("reads caller headers once before the other response options", () => {
     const reads: string[] = [];
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {
