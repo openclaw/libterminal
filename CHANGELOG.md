@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Roll back partial WebSocket bridge registrations and finish teardown when a host listener remover throws.
+
 - Keep the exported Ghostty asset paths immutable so Node and Worker consumers use the same routes and MIME types.
 
 - Keep shared stdin in raw mode and flowing until its last terminal attachment ends, including when stream hooks attach a replacement or throw during cleanup. Cancellation during attachment setup closes the terminal once. An output iterator that fails to open leaves idle stdin ready for its next consumer.

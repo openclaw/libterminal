@@ -31,6 +31,61 @@ describe("bridgeWebSockets", () => {
     },
   );
 
+  it.each([0, 1, 2, 3, 4, 5])("rolls back a failed listener registration at slot %i", async (slot) => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const failure = new Error("listener setup failed");
+    let added = 0;
+    let removed = 0;
+    for (const socket of [left, right]) {
+      const add = socket.addEventListener.bind(socket);
+      const remove = socket.removeEventListener.bind(socket);
+      socket.addEventListener = (type, listener) => {
+        add(type, listener);
+        if (added++ === slot) {
+          throw failure;
+        }
+      };
+      socket.removeEventListener = (type, listener) => {
+        remove(type, listener);
+        removed++;
+      };
+    }
+    expect(() => bridgeWebSockets(left, right)).toThrow(failure);
+    expect(removed).toBe(added);
+    left.receive("retired");
+    right.emitError();
+    await Promise.resolve();
+    expect(right.sent).toEqual([]);
+    expect(left.closed).toBeUndefined();
+  });
+
+  it("completes teardown when a listener remover throws", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const failure = new Error("removal failed");
+    const onError = vi.fn();
+    const bridge = bridgeWebSockets(left, right, { onError });
+    const remove = left.removeEventListener.bind(left);
+    let attempts = 0;
+    left.removeEventListener = (type, listener) => {
+      attempts++;
+      if (type === "message") {
+        throw failure;
+      }
+      remove(type, listener);
+    };
+    bridge.close();
+    await bridge.completed;
+    expect(attempts).toBe(3);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(left.closed?.code).toBe(1000);
+    expect(right.closed?.code).toBe(1000);
+    left.receive("ignored");
+    await Promise.resolve();
+    expect(right.sent).toEqual([]);
+  });
+
   it("captures binary messages created in another realm", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

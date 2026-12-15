@@ -1,5 +1,6 @@
 import { copyViewBytes, hasArrayBuffer, isArrayBuffer } from "./bytes.js";
 import { LibterminalError } from "./index.js";
+import { SocketListeners } from "./socket-listeners.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
 
 export const WEB_SOCKET_CONNECTING = 0;
@@ -86,6 +87,7 @@ export function bridgeWebSockets(
     }
   };
 
+  const listeners = new SocketListeners(reportError);
   const stop = () => {
     if (stopped) {
       return;
@@ -95,12 +97,7 @@ export function bridgeWebSockets(
       clearInterval(controlTimer);
       controlTimer = undefined;
     }
-    left.removeEventListener("message", onLeftMessage);
-    right.removeEventListener("message", onRightMessage);
-    left.removeEventListener("close", onLeftClose);
-    right.removeEventListener("close", onRightClose);
-    left.removeEventListener("error", onLeftError);
-    right.removeEventListener("error", onRightError);
+    listeners.dispose();
     void Promise.allSettled([leftInputQueue, rightOutputQueue]).then(() => resolveCompleted());
   };
 
@@ -155,6 +152,9 @@ export function bridgeWebSockets(
 
   function captureMessage(enqueue: (data: unknown) => void) {
     return (event: WebSocketMessageEventLike): void => {
+      if (stopped) {
+        return;
+      }
       try {
         enqueue(captureWebSocketMessageData(event.data));
       } catch (error) {
@@ -212,49 +212,66 @@ export function bridgeWebSockets(
   });
 
   function onLeftClose(event: WebSocketCloseEventLike): void {
+    if (stopped) {
+      return;
+    }
     closePeer(event, right, sanitizeReason);
     stop();
   }
 
   function onRightClose(event: WebSocketCloseEventLike): void {
+    if (stopped) {
+      return;
+    }
     closePeer(event, left, sanitizeReason);
     stop();
   }
 
   function onLeftError(): void {
+    if (stopped) {
+      return;
+    }
     fail(new LibterminalError("transport_closed", "left WebSocket failed"));
   }
 
   function onRightError(): void {
+    if (stopped) {
+      return;
+    }
     fail(new LibterminalError("transport_closed", "right WebSocket failed"));
   }
 
-  left.addEventListener("message", onLeftMessage);
-  right.addEventListener("message", onRightMessage);
-  left.addEventListener("close", onLeftClose);
-  right.addEventListener("close", onRightClose);
-  left.addEventListener("error", onLeftError);
-  right.addEventListener("error", onRightError);
+  try {
+    listeners.add(left, "message", onLeftMessage);
+    listeners.add(right, "message", onRightMessage);
+    listeners.add(left, "close", onLeftClose);
+    listeners.add(right, "close", onRightClose);
+    listeners.add(left, "error", onLeftError);
+    listeners.add(right, "error", onRightError);
 
-  if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
-    const leftClosed = left.readyState >= WEB_SOCKET_CLOSED;
-    const rightClosed = right.readyState >= WEB_SOCKET_CLOSED;
+    if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
+      const leftClosed = left.readyState >= WEB_SOCKET_CLOSED;
+      const rightClosed = right.readyState >= WEB_SOCKET_CLOSED;
+      stop();
+      if (!leftClosed) {
+        closePeer({ code: 1000, reason: "peer closed" }, left, sanitizeReason);
+      }
+      if (!rightClosed) {
+        closePeer({ code: 1000, reason: "peer closed" }, right, sanitizeReason);
+      }
+    } else if (
+      left.readyState < WEB_SOCKET_CLOSING &&
+      right.readyState < WEB_SOCKET_CLOSING &&
+      options.canSendLeft
+    ) {
+      void revalidateControl();
+      if (!stopped && controlCheckIntervalMs > 0) {
+        controlTimer = setInterval(() => void revalidateControl(), controlCheckIntervalMs);
+      }
+    }
+  } catch (error) {
     stop();
-    if (!leftClosed) {
-      closePeer({ code: 1000, reason: "peer closed" }, left, sanitizeReason);
-    }
-    if (!rightClosed) {
-      closePeer({ code: 1000, reason: "peer closed" }, right, sanitizeReason);
-    }
-  } else if (
-    left.readyState < WEB_SOCKET_CLOSING &&
-    right.readyState < WEB_SOCKET_CLOSING &&
-    options.canSendLeft
-  ) {
-    void revalidateControl();
-    if (!stopped && controlCheckIntervalMs > 0) {
-      controlTimer = setInterval(() => void revalidateControl(), controlCheckIntervalMs);
-    }
+    throw error;
   }
 
   return {
