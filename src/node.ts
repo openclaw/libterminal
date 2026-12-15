@@ -235,15 +235,17 @@ export async function attachLocalStdio(
   const interrupted = options?.signal
     ? AbortSignal.any([options.signal, failure.signal])
     : failure.signal;
-  const rejectFailure = (error: unknown) => failure.abort({ error });
+  let firstFailure: { error: unknown } | undefined;
+  const rejectFailure = (error: unknown) => {
+    if (!firstFailure) {
+      firstFailure = { error };
+      failure.abort(firstFailure);
+    }
+  };
   const waitForOperation = async <T>(operation: Promise<T>): Promise<T | typeof abortedResult> => {
     const value = await waitForAbort(operation, interrupted);
-    if (
-      value === abortedResult &&
-      failure.signal.aborted &&
-      interrupted.reason === failure.signal.reason
-    ) {
-      throw (failure.signal.reason as { error: unknown }).error;
+    if (value === abortedResult && firstFailure && interrupted.reason === firstFailure) {
+      throw firstFailure.error;
     }
     return value;
   };
