@@ -63,6 +63,7 @@ export function bridgeWebSockets(
   let rightOutputQueue = Promise.resolve();
   let controlTimer: ReturnType<typeof setInterval> | undefined;
   let controlCheckInFlight: Promise<boolean> | undefined;
+  const cancelControlChecks = new Set<() => void>();
   let leftCanSend = true;
   let outstandingRightBytes = 0;
   let stopped = false;
@@ -93,6 +94,10 @@ export function bridgeWebSockets(
       return;
     }
     stopped = true;
+    for (const cancel of cancelControlChecks) {
+      cancel();
+    }
+    cancelControlChecks.clear();
     if (controlTimer) {
       clearInterval(controlTimer);
       controlTimer = undefined;
@@ -125,7 +130,12 @@ export function bridgeWebSockets(
     try {
       canSend = await options.canSendLeft();
     } catch (error) {
-      reportError(error);
+      if (!stopped) {
+        reportError(error);
+      }
+    }
+    if (stopped) {
+      return false;
     }
     leftCanSend = canSend;
     if (!canSend) {
@@ -143,9 +153,27 @@ export function bridgeWebSockets(
       if (stopped) {
         return false;
       }
-      controlCheckInFlight ??= verifyControl().finally(() => {
-        controlCheckInFlight = undefined;
-      });
+      if (!controlCheckInFlight) {
+        // A verifier may itself await a nested check before providing its decision.
+        const decision = verifyControl();
+        let cancel!: () => void;
+        const pending = new Promise<boolean>((resolve, reject) => {
+          cancel = () => resolve(false);
+          void decision.then(resolve, reject);
+        });
+        const checked = pending.finally(() => {
+          cancelControlChecks.delete(cancel);
+          if (controlCheckInFlight === checked) {
+            controlCheckInFlight = undefined;
+          }
+        });
+        if (stopped) {
+          cancel();
+        } else {
+          cancelControlChecks.add(cancel);
+        }
+        controlCheckInFlight = checked;
+      }
       const allowed = await controlCheckInFlight;
       return !stopped && allowed;
     } catch (error) {

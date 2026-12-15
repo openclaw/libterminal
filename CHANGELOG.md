@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Settle pending WebSocket control checks on close so an unresolved verifier cannot keep queued input or bridge completion waiting.
+
 - Ignore retained PTY data and abort listeners after setup fails, so a later abort cannot kill the child twice.
 
 - Check fanout subscriber admission after reading replay options so a failed or reentrant subscription cannot leave an unreachable queue.

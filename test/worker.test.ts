@@ -255,6 +255,63 @@ describe("bridgeWebSockets", () => {
     expect(bridge.rightOutputAcknowledgementBytes).toBe(0);
   });
 
+  it("allows the verifier to await a nested control check", async () => {
+    const left = new FakeWebSocket();
+    let nested: Promise<boolean> | undefined;
+    let startNested = false;
+    const canSendLeft = vi.fn(async (): Promise<boolean> => {
+      if (startNested) {
+        startNested = false;
+        nested = bridge.revalidateControl();
+        return await nested;
+      }
+      return true;
+    });
+    const bridge = bridgeWebSockets(left, new FakeWebSocket(), {
+      canSendLeft,
+      controlCheckIntervalMs: 0,
+    });
+    try {
+      await bridge.revalidateControl();
+      canSendLeft.mockClear();
+      startNested = true;
+      const first = bridge.revalidateControl();
+      expect(nested).toBeDefined();
+      await expect(Promise.all([first, nested])).resolves.toEqual([true, true]);
+      expect(canSendLeft).toHaveBeenCalledTimes(2);
+      await expect(bridge.revalidateControl()).resolves.toBe(true);
+      expect(canSendLeft).toHaveBeenCalledTimes(3);
+    } finally {
+      bridge.close();
+      await bridge.completed;
+    }
+  });
+
+  it("settles pending checks and queued input when closed during verification", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const onError = vi.fn();
+    let rejectCheck!: (cause: Error) => void;
+    const pending = new Promise<boolean>((_, reject) => {
+      rejectCheck = reject;
+    });
+    const bridge = bridgeWebSockets(left, right, {
+      onError,
+      canSendLeft: () => pending,
+      controlCheckIntervalMs: 0,
+    });
+    const joined = bridge.revalidateControl();
+    left.receive("pending");
+    await Promise.resolve();
+    bridge.close();
+    await bridge.completed;
+    await expect(joined).resolves.toBe(false);
+    rejectCheck(new Error("retired verifier"));
+    await Promise.resolve();
+    expect(onError).not.toHaveBeenCalled();
+    expect(right.sent).toEqual([]);
+  });
+
   it("stays stopped after a pending control check even when socket close fails", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

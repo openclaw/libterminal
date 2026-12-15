@@ -188,7 +188,7 @@ await bridge.completed;
 The product remains responsible for authenticating both sockets and deciding
 which capabilities grant control.
 
-Closing the bridge stops forwarding immediately. `completed` still waits for
+Closing the bridge stops forwarding immediately and resolves pending control checks as denied. `completed` still waits for
 already-started message conversions to settle, discarding their results after
 teardown.
 
