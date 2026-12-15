@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve OSC query and replay ordering when a color lookup synchronously observes more terminal output.
+
 - Restore raw mode, release the output iterator, and remove listeners after partial stdio setup failures.
 
 - Stop pulling terminal output and starting stdout writes as soon as a stdio attachment is interrupted.

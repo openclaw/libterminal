@@ -118,6 +118,27 @@ describe("terminal default-color query responder", () => {
     ]);
   });
 
+  it("orders output observed while looking up colors after the current input", () => {
+    const reply = vi.fn();
+    let lookups = 0;
+    const responder = createTerminalDefaultColorQueryResponder({
+      getColors: () => {
+        if (++lookups === 1) {
+          responder.primeFromReplay("\u001b]10;?\u0007\u001b]12;");
+          responder.observe("?\u0007");
+        }
+        return DARK_COLORS;
+      },
+      reply,
+    });
+    responder.observe("\u001b]10;?\u0007\u001b]11;?\u0007");
+    expect(reply.mock.calls.map(([data]) => data)).toEqual([
+      "\u001b]10;rgb:d7d7/dada/e0e0\u0007",
+      "\u001b]11;rgb:0e0e/1010/1515\u0007",
+      "\u001b]12;rgb:ffff/5c5c/5c5c\u0007",
+    ]);
+  });
+
   it("restarts at a new OSC after an unterminated query", () => {
     const reply = vi.fn();
     const responder = createTerminalDefaultColorQueryResponder({

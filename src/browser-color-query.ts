@@ -76,14 +76,11 @@ export function createTerminalDefaultColorQueryResponder(
   options: TerminalDefaultColorQueryResponderOptions,
 ): TerminalDefaultColorQueryResponder {
   let pending = "";
-  let flushingReplies = false;
+  const inputs: { data: string; live: boolean }[] = [];
+  let processing = false;
   const replies: string[] = [];
 
   const flushReplies = (): void => {
-    if (flushingReplies) {
-      return;
-    }
-    flushingReplies = true;
     let sent = 0;
     try {
       while (sent < replies.length) {
@@ -92,7 +89,6 @@ export function createTerminalDefaultColorQueryResponder(
       }
     } finally {
       replies.splice(0, sent);
-      flushingReplies = false;
     }
   };
 
@@ -141,10 +137,11 @@ export function createTerminalDefaultColorQueryResponder(
         continue;
       }
 
+      const payload = pending.slice(header.sequence.length, boundary.index);
+      pending = pending.slice(boundary.index + boundary.terminator.length);
       if (shouldReply) {
         const colors = options.getColors();
         let slot = header.slot;
-        const payload = pending.slice(header.sequence.length, boundary.index);
         for (const value of payload.split(";", DYNAMIC_COLOR_SLOTS.length)) {
           if (value) {
             const target = DYNAMIC_COLOR_SLOTS.find((entry) => entry.slot === slot);
@@ -158,20 +155,35 @@ export function createTerminalDefaultColorQueryResponder(
           slot += 1;
         }
       }
-      pending = pending.slice(boundary.index + boundary.terminator.length);
     }
     if (shouldReply) {
       flushReplies();
     }
   };
 
+  const enqueue = (data: string, live: boolean): void => {
+    inputs.push({ data, live });
+    if (processing) {
+      return;
+    }
+    processing = true;
+    let consumed = 0;
+    try {
+      while (consumed < inputs.length) {
+        const next = inputs[consumed++];
+        if (!next.live) {
+          pending = "";
+        }
+        process(next.data, next.live);
+      }
+    } finally {
+      inputs.splice(0, consumed);
+      processing = false;
+    }
+  };
+
   return {
-    observe(data: string): void {
-      process(data, true);
-    },
-    primeFromReplay(data: string): void {
-      pending = "";
-      process(data, false);
-    },
+    observe: (data) => enqueue(data, true),
+    primeFromReplay: (data) => enqueue(data, false),
   };
 }
