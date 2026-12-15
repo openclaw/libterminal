@@ -94,21 +94,25 @@ export function bridgeWebSockets(
   };
 
   const listeners = new SocketListeners(reportError);
-  const stop = () => {
+  const stop = (forwardClose?: () => void) => {
     if (stopped) {
       return;
     }
     stopped = true;
-    for (const cancel of cancelControlChecks) {
-      cancel();
+    try {
+      forwardClose?.();
+    } finally {
+      for (const cancel of cancelControlChecks) {
+        cancel();
+      }
+      cancelControlChecks.clear();
+      if (controlTimer) {
+        clearInterval(controlTimer);
+        controlTimer = undefined;
+      }
+      listeners.dispose();
+      void Promise.allSettled([leftInputQueue, rightOutputQueue]).then(() => resolveCompleted());
     }
-    cancelControlChecks.clear();
-    if (controlTimer) {
-      clearInterval(controlTimer);
-      controlTimer = undefined;
-    }
-    listeners.dispose();
-    void Promise.allSettled([leftInputQueue, rightOutputQueue]).then(() => resolveCompleted());
   };
 
   const close = (code = 1000, reason = "bridge closed") => {
@@ -259,16 +263,14 @@ export function bridgeWebSockets(
     if (stopped) {
       return;
     }
-    stop();
-    closePeer(event, right, sanitizeReason);
+    stop(() => closePeer(event, right, sanitizeReason));
   }
 
   function onRightClose(event: WebSocketCloseEventLike): void {
     if (stopped) {
       return;
     }
-    stop();
-    closePeer(event, left, sanitizeReason);
+    stop(() => closePeer(event, left, sanitizeReason));
   }
 
   function onLeftError(): void {

@@ -204,6 +204,29 @@ describe("bridgeWebSockets", () => {
     expect(peer.closed).toEqual({ code: 1001, reason: "first" });
   });
 
+  it.each(["left", "right"])(
+    "forwards the %s close before releasing peer listeners",
+    async (side) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const [source, peer] = side === "left" ? [left, right] : [right, left];
+      const bridge = bridgeWebSockets(left, right);
+      const remove = peer.removeEventListener.bind(peer);
+      let remaining = 3;
+      peer.removeEventListener = (type, listener) => {
+        remove(type, listener);
+        if (--remaining === 0 && peer.readyState === 1) {
+          peer.close(1000, "last listener released");
+        }
+      };
+
+      source.emitClose(1008, "control revoked");
+      await bridge.completed;
+      expect(remaining).toBe(0);
+      expect(peer.closed).toEqual({ code: 1008, reason: "control revoked" });
+    },
+  );
+
   it("settles completion when reading peer readiness during a close throws", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();
