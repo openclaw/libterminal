@@ -20,6 +20,9 @@ export function byteCount(bytes: Uint8Array): number {
 
 // Fix the extent at the same count used for capacity, even on a growable shared buffer.
 export function fixedByteView(bytes: Uint8Array, length: number): Uint8Array {
+  if (length === 0) {
+    Uint8Array.prototype.values.call(bytes);
+  }
   return new Uint8Array(backingBuffer.get!.call(bytes), byteOffset.get!.call(bytes), length);
 }
 

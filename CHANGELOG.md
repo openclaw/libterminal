@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve pending output reads and buffered chunks when byte capture fails.
+
 - Use the actual byte view for replay tails, subscriber capacity and batch flush thresholds, including typed arrays with custom properties.
 
 - Ignore renderer input and resize callbacks already in dispatch when a terminal is disposed.

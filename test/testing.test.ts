@@ -17,6 +17,22 @@ describe("testing helpers", () => {
     await terminal.close();
   });
 
+  it("preserves a waiting reader when output capture fails", async () => {
+    const terminal = createFakeTerminalDuplex();
+    const iterator = terminal.output[Symbol.asyncIterator]();
+    let delivered: IteratorResult<Uint8Array> | undefined;
+    void iterator.next().then((result) => {
+      delivered = result;
+    });
+    const chunk = Uint8Array.of(1);
+    structuredClone(chunk.buffer, { transfer: [chunk.buffer] });
+    expect(() => terminal.emitOutput(chunk)).toThrow(TypeError);
+    terminal.emitOutput(Uint8Array.of(7));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(delivered).toEqual({ done: false, value: Uint8Array.of(7) });
+    await terminal.close();
+  });
+
   it.each([false, true])("copies Buffer output with a waiting reader: %s", async (waiting) => {
     const terminal = createFakeTerminalDuplex();
     const iterator = terminal.output[Symbol.asyncIterator]();
