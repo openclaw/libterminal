@@ -61,6 +61,38 @@ describe("Worker Ghostty assets", () => {
     expect(new Uint8Array(await later.arrayBuffer())).toEqual(expected);
   });
 
+  it("preserves status and headers from a native response", () => {
+    const init = new Response(null, {
+      status: 202,
+      statusText: "Accepted",
+      headers: { "content-type": "text/plain", "x-response": "original" },
+    });
+    const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init)!;
+
+    expect(response.status).toBe(202);
+    expect(response.statusText).toBe("Accepted");
+    expect(response.headers.get("x-response")).toBe("original");
+    expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(init.headers.get("content-type")).toBe("text/plain");
+  });
+
+  it("reads caller headers once before the other response options", () => {
+    const reads: string[] = [];
+    const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {
+      get status() {
+        reads.push("status");
+        return 206;
+      },
+      get headers() {
+        reads.push("headers");
+        return { "cache-control": "no-store" };
+      },
+    });
+    expect(reads).toEqual(["headers", "status"]);
+    expect(response?.status).toBe(206);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("builds responses with canonical content types and caller policy", async () => {
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.wasm, {
       headers: {

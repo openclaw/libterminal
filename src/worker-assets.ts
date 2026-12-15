@@ -24,7 +24,28 @@ export function createGhosttyAssetResponse(pathname: string, init?: ResponseInit
   }
   const headers = new Headers(init?.headers);
   headers.set("content-type", asset.contentType);
-  return new Response(decodedAsset(pathname, asset.base64), { ...init, headers });
+  return new Response(decodedAsset(pathname, asset.base64), assetResponseInit(init, headers));
+}
+
+function assetResponseInit(init: ResponseInit | undefined, headers: Headers): ResponseInit {
+  if (!init) {
+    return { headers };
+  }
+  // Retain Worker-specific enumerable options while skipping the headers already validated above.
+  const options: Record<PropertyKey, unknown> = Object.create(null);
+  for (const key of Reflect.ownKeys(init)) {
+    if (key !== "headers" && Object.prototype.propertyIsEnumerable.call(init, key)) {
+      options[key] = Reflect.get(init, key);
+    }
+  }
+  // ResponseInit members may be non-enumerable or inherited, including on a native Response.
+  if (!Object.hasOwn(options, "status")) {
+    options.status = init.status;
+  }
+  if (!Object.hasOwn(options, "statusText")) {
+    options.statusText = init.statusText;
+  }
+  return { ...options, headers };
 }
 
 function decodedAsset(pathname: string, base64: string): Uint8Array<ArrayBuffer> {
