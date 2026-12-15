@@ -45,6 +45,8 @@ export type GhosttyTerminalStatus =
 export type CreateGhosttyTerminalOptions = {
   parent: HTMLElement;
   runtime?: GhosttyRuntime;
+  /** Owner of the original fit addon after loadAddon returns successfully. */
+  fitAddonOwner?: "controller" | "terminal";
   runtimeOptions?: GhosttyRuntimeOptions;
   terminalOptions?: Omit<ITerminalOptions, "disableStdin" | "ghostty">;
   size?: TerminalSize;
@@ -119,7 +121,7 @@ export async function createGhosttyTerminal(
     });
     const fitAddon = new runtime.FitAddon();
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
-    terminal.loadAddon(controller.addon);
+    controller.loadFitAddon(options.fitAddonOwner);
     terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
@@ -152,7 +154,8 @@ export async function createGhosttyTerminal(
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
-  readonly addon: ITerminalAddon;
+  private readonly addon: ITerminalAddon;
+  private ownsFitAddon = true;
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
@@ -181,6 +184,11 @@ class BrowserTerminalController implements GhosttyTerminalController {
     };
     this.currentReadOnly = readOnly;
     this.options = options;
+  }
+
+  loadFitAddon(owner: CreateGhosttyTerminalOptions["fitAddonOwner"]): void {
+    this.terminal.loadAddon(owner === undefined ? this.addon : this.fitAddon);
+    this.ownsFitAddon = owner !== "terminal";
   }
 
   get readOnly(): boolean {
@@ -288,7 +296,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
       abortSubscription,
       this.inputSubscription,
       this.resizeSubscription,
-      this.addon,
+      this.ownsFitAddon ? this.addon : undefined,
       this.terminal,
     ]) {
       try {

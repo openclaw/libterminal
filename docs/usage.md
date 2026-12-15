@@ -82,6 +82,11 @@ async function showOutput(
 }
 ```
 
+Set `fitAddonOwner` when an injected terminal needs the original fit addon in
+`loadAddon`. Use `"terminal"` when the terminal disposes the addon after a
+successful load, or `"controller"` when it borrows the addon. Both pass through
+the original disposal method. If loading throws, the controller attempts cleanup.
+
 Aborting an attached stream stops buffered output as well as future reads.
 Cancellation also stops waiting for source cleanup. Cleanup failures never replace
 an existing read or terminal-write failure, and abort-only cleanup errors are ignored.
