@@ -654,6 +654,33 @@ describe("BatchPublisher", () => {
     expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
+  it("keeps the sink failure and clears buffered writes when abort removal throws", async () => {
+    vi.useFakeTimers();
+    try {
+      const { signal } = new AbortController();
+      const failure = new Error("sink failed");
+      const remove = vi.spyOn(signal, "removeEventListener").mockImplementationOnce(() => {
+        throw new Error("removal failed");
+      });
+      const accepted = Promise.withResolvers<void>();
+      const sink = vi.fn(() => accepted.promise);
+      const publisher = new BatchPublisher(sink, { signal });
+
+      publisher.write(bytes("first"));
+      const flushed = publisher.flush();
+      publisher.write(bytes("discard"));
+      accepted.reject(failure);
+
+      await expect(flushed).rejects.toBe(failure);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(publisher.stop()).rejects.toBe(failure);
+      expect(sink).toHaveBeenCalledOnce();
+      expect(remove).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports one sink failure when a second batch is queued behind it", async () => {
     const errors: unknown[] = [];
     let rejectSink!: (error: unknown) => void;

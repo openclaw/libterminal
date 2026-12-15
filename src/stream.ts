@@ -368,8 +368,12 @@ export class BatchPublisher {
       .then(() => this.sink(batch))
       .catch((error: unknown) => {
         this.stopped = true;
-        this.detachAbort();
         this.dropBufferedChunks();
+        try {
+          this.detachAbort();
+        } catch {
+          // A later stop can retry removal. Keep the sink rejection on the pending batch.
+        }
         throw error;
       });
     await this.pending;
