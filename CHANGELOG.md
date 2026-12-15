@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Observe PTY exit and release subscriptions when an injected driver reports exit during registration.
+
 - Leave terminal output untouched when collecting at most zero chunks.
 
 - Reject unpaired surrogates in session IDs before UTF-8 encoding can change their identity.

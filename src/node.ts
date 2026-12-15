@@ -131,19 +131,19 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     }
     options.onOutput?.(bytes.slice());
   });
-  let exitSubscription: DisposableLike;
-  const exit = new Promise<TerminalExit>((resolve) => {
-    exitSubscription = terminal.onExit(({ exitCode, signal }) => {
-      dataSubscription.dispose();
-      exitSubscription.dispose();
-      inputClosed = true;
-      output.close();
-      resolve({ code: exitCode, signal: signal ?? null });
-    });
+  const { promise: exit, resolve: resolveExit } = Promise.withResolvers<TerminalExit>();
+  const exitSubscription = terminal.onExit(({ exitCode, signal }) => {
+    inputClosed = true;
+    output.close();
+    resolveExit({ code: exitCode, signal: signal ?? null });
   });
   const abort = () => kill();
   options.signal?.addEventListener("abort", abort, { once: true });
-  void exit.finally(() => options.signal?.removeEventListener("abort", abort));
+  void exit.then(() => {
+    options.signal?.removeEventListener("abort", abort);
+    dataSubscription.dispose();
+    exitSubscription.dispose();
+  });
 
   return {
     output,

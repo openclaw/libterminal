@@ -97,6 +97,27 @@ describe("spawnLocalPty", () => {
     expect((await iterator.next()).done).toBe(true);
   });
 
+  it("observes an exit reported synchronously during registration", async () => {
+    const dataDispose = vi.fn();
+    const exitDispose = vi.fn();
+    const terminal = new FakePtyDriver().spawn();
+    const driver: PtyDriver = {
+      spawn: () => ({
+        ...terminal,
+        onData: () => ({ dispose: dataDispose }),
+        onExit: (listener) => {
+          listener({ exitCode: 7 });
+          return { dispose: exitDispose };
+        },
+      }),
+    };
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await expect(session.exit).resolves.toEqual({ code: 7, signal: null });
+    expect(await collectTerminalOutput(session.output)).toEqual([]);
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
   it("bounds queued PTY output and preserves split UTF-8 input", async () => {
     const fake = new FakePtyDriver();
     const dropped: number[] = [];
