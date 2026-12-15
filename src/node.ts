@@ -133,7 +133,13 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     resolveExit = resolve;
     rejectExit = reject;
   });
-  const abort = () => kill();
+  const abort = () => {
+    if (!observedExit) {
+      kill();
+    }
+  };
+  let registrationComplete = false;
+  let attachedSignal: AbortSignal | undefined;
   const disposeSubscriptions = () => {
     try {
       dataSubscription?.dispose();
@@ -142,11 +148,15 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     }
   };
   const settleExit = () => {
-    // A synchronous exit is settled once onExit hands back its disposable.
-    if (!observedExit || !exitSubscription) {
+    // A host can report exit before registration hands back its final resource.
+    if (!observedExit || !registrationComplete) {
       return;
     }
-    options.signal?.removeEventListener("abort", abort);
+    try {
+      attachedSignal?.removeEventListener("abort", abort);
+    } catch (error) {
+      rejectExit(error);
+    }
     try {
       disposeSubscriptions();
       resolveExit(observedExit);
@@ -177,14 +187,23 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       output.close();
       settleExit();
     });
-    if (observedExit) {
-      settleExit();
-    } else if (options.signal?.aborted) {
-      abort();
-    } else {
-      options.signal?.addEventListener("abort", abort, { once: true });
+    if (!observedExit) {
+      const signal = options.signal;
+      if (signal?.aborted) {
+        abort();
+      } else if (signal && !observedExit) {
+        attachedSignal = signal;
+        signal.addEventListener("abort", abort, { once: true });
+      }
     }
+    registrationComplete = true;
+    settleExit();
   } catch (error) {
+    try {
+      attachedSignal?.removeEventListener("abort", abort);
+    } catch {
+      // Preserve the registration failure.
+    }
     try {
       disposeSubscriptions();
     } catch {

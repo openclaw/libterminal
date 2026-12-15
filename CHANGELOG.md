@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Settle PTY exit and release both driver subscriptions when abort-listener removal throws or the child exits during abort registration.
+
 - Keep the replay buffer’s byte limit fixed after validation, including for JavaScript callers.
 
 - Keep the published entrypoint list stable when shared among testing helpers.

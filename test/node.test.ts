@@ -187,6 +187,55 @@ describe("spawnLocalPty", () => {
     expect(exitDispose).toHaveBeenCalledOnce();
   });
 
+  it("settles PTY exit and releases both subscriptions when abort removal fails", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const signal = new AbortController().signal;
+    const failure = new Error("abort removal failed");
+    const remove = vi.spyOn(signal, "removeEventListener").mockImplementation(() => {
+      throw failure;
+    });
+    const dataDispose = vi.fn();
+    const exitDispose = vi.fn();
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      signal,
+      driver: {
+        spawn: () => ({
+          ...pty,
+          onData: () => ({ dispose: dataDispose }),
+          onExit: (listener) => {
+            pty.onExit(listener);
+            return { dispose: exitDispose };
+          },
+        }),
+      },
+    });
+    driver.emitExit(7, 0);
+    driver.emitExit(0, 0);
+    await expect(session.exit).rejects.toBe(failure);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
+  it("releases an abort listener installed after a synchronous exit", async () => {
+    const driver = new FakePtyDriver();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      driver.emitExit(7, 0);
+      add(...args);
+    });
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", signal, driver });
+    await expect(session.exit).resolves.toEqual({ code: 7, signal: 0 });
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    controller.abort();
+    expect(driver.kills).toEqual([]);
+  });
+
   it("releases the child when exit registration fails", async () => {
     const fake = new FakePtyDriver();
     const dataDispose = vi.fn();
