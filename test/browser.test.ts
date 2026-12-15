@@ -473,6 +473,77 @@ describe("createGhosttyTerminal", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
+  it.each(["before", "after"] as const)(
+    "releases the controller attachment listeners when registration throws %s installation",
+    async (phase) => {
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: {
+          ghostty: {},
+          Terminal: TestGhosttyTerminal,
+          FitAddon: TestGhosttyFitAddon,
+        } as never,
+      });
+      const caller = new AbortController().signal;
+      const target: EventTarget = caller;
+      const add = target.addEventListener.bind(target);
+      const remove = target.removeEventListener.bind(target);
+      const failure = new Error("registration failed");
+      target.addEventListener = (...args) => {
+        if (phase === "after") {
+          add(...args);
+        }
+        throw failure;
+      };
+      target.removeEventListener = (...args) => {
+        remove(...args);
+        throw new Error("removal failed");
+      };
+      const adds = vi.spyOn(AbortSignal.prototype, "addEventListener");
+      try {
+        await expect(terminal.attach(chunks(), caller)).rejects.toBe(failure);
+        const [internal] = adds.mock.contexts as AbortSignal[];
+        expect(internal).toBeInstanceOf(AbortSignal);
+        expect(getEventListeners(internal, "abort")).toHaveLength(0);
+        expect(getEventListeners(caller, "abort")).toHaveLength(0);
+      } finally {
+        adds.mockRestore();
+        terminal.dispose();
+      }
+    },
+  );
+
+  it("attempts both attachment listener removals and keeps the first error", async () => {
+    const terminal = await createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtime: {
+        ghostty: {},
+        Terminal: TestGhosttyTerminal,
+        FitAddon: TestGhosttyFitAddon,
+      } as never,
+    });
+    const caller = new AbortController().signal;
+    const adds = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const failure = new Error("first removal");
+    try {
+      const pending = terminal.attach(chunks(), caller);
+      const [internal] = adds.mock.contexts as AbortSignal[];
+      for (const target of [internal, caller] as EventTarget[]) {
+        const remove = target.removeEventListener.bind(target);
+        target.removeEventListener = (...args) => {
+          remove(...args);
+          throw target === internal ? failure : new Error("second removal");
+        };
+      }
+      await expect(pending).rejects.toBe(failure);
+      expect(getEventListeners(internal, "abort")).toHaveLength(0);
+      expect(getEventListeners(caller, "abort")).toHaveLength(0);
+    } finally {
+      adds.mockRestore();
+      terminal.dispose();
+    }
+  });
+
   it("removes the caller abort listener when the terminal is disposed", async () => {
     const listeners = new Set<() => void>();
     const signal = {

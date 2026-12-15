@@ -357,19 +357,41 @@ function combineAbortSignals(
   const controller = new AbortController();
   const abortFirst = () => controller.abort(first.reason);
   const abortSecond = () => controller.abort(second.reason);
+  const removals: (() => void)[] = [];
+  const dispose = () => {
+    let firstFailure: { error: unknown } | undefined;
+    for (const remove of removals) {
+      try {
+        remove();
+      } catch (error) {
+        firstFailure ??= { error };
+      }
+    }
+    if (firstFailure) {
+      throw firstFailure.error;
+    }
+  };
   if (first.aborted) {
     abortFirst();
   } else if (second.aborted) {
     abortSecond();
   } else {
-    first.addEventListener("abort", abortFirst, { once: true });
-    second.addEventListener("abort", abortSecond, { once: true });
+    try {
+      for (const [signal, listener] of [
+        [first, abortFirst],
+        [second, abortSecond],
+      ] as const) {
+        removals.push(() => signal.removeEventListener("abort", listener));
+        signal.addEventListener("abort", listener, { once: true });
+      }
+    } catch (error) {
+      try {
+        dispose();
+      } catch {
+        // Preserve the error from listener installation.
+      }
+      throw error;
+    }
   }
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      first.removeEventListener("abort", abortFirst);
-      second.removeEventListener("abort", abortSecond);
-    },
-  };
+  return { signal: controller.signal, dispose };
 }

@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Release both browser controller attachment listeners after failed registration or teardown. Preserve the registration error on setup failure and the first removal error during teardown.
+
 - Release partially installed abort listeners when attaching terminal streams or local stdio fails. Return an acquired source iterator without delaying the original setup error. Detached iterator cleanup after setup failure or stdio cancellation observes rejections even if the promise overrides its catch method.
 
 - Flush accepted publisher writes when abort listener removal fails, and let a later stop retry removal. Reentrant stops wait for the same pending writes. A sink rejection still clears buffered writes and retains its original error if listener removal also fails.
