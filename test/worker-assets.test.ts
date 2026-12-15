@@ -126,6 +126,38 @@ describe("Worker Ghostty assets", () => {
     expect(createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init)?.status).toBe(503);
   });
 
+  it("checks each own option descriptor once while preserving a descriptor error", () => {
+    for (const init of [
+      { status: 202, statusText: "Accepted" },
+      { statusText: "Accepted", status: 202 },
+    ]) {
+      const inspected: PropertyKey[] = [];
+      const policy = new Proxy(init, {
+        getOwnPropertyDescriptor(target, key) {
+          inspected.push(key);
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      });
+      const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, policy);
+      expect(response?.status).toBe(202);
+      expect(inspected.filter((key) => key === "status")).toHaveLength(1);
+      expect(inspected.filter((key) => key === "statusText")).toHaveLength(1);
+    }
+
+    const original = new Error("headers descriptor failed");
+    const policy = new Proxy(
+      { headers: {} },
+      {
+        getOwnPropertyDescriptor() {
+          throw original;
+        },
+      },
+    );
+    expect(() => createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, policy)).toThrow(
+      original,
+    );
+  });
+
   it("reads caller headers once before the other response options", () => {
     const reads: string[] = [];
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {

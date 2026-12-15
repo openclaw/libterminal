@@ -38,12 +38,20 @@ function assetResponseInit(init: ResponseInit | undefined, headers: Headers): Re
       options.status = init.status;
     }
   };
-  for (const key of Reflect.ownKeys(init)) {
-    if (key === "headers" || !Object.prototype.propertyIsEnumerable.call(init, key)) {
+  const keys = Reflect.ownKeys(init);
+  let enumerableStatus: boolean | undefined;
+  const isEnumerable = (key: PropertyKey) => {
+    if (key === "status") {
+      return (enumerableStatus ??= Object.prototype.propertyIsEnumerable.call(init, key));
+    }
+    return Object.prototype.propertyIsEnumerable.call(init, key);
+  };
+  for (const key of keys) {
+    if (!isEnumerable(key) || key === "headers") {
       continue;
     }
     // An enumerable own status has its own position among the Worker options.
-    if (key === "statusText" && !Object.prototype.propertyIsEnumerable.call(init, "status")) {
+    if (key === "statusText" && (!keys.includes("status") || !isEnumerable("status"))) {
       readStatus();
     }
     if (!Object.hasOwn(options, key)) {
