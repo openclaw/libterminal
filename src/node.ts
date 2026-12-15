@@ -12,6 +12,7 @@ import {
   type TerminalExit,
   type TerminalSize,
 } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 
@@ -89,7 +90,7 @@ export async function loadNodePtyDriver(): Promise<PtyDriver> {
 
 export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<LocalPtySession> {
   throwIfAborted(options.signal);
-  const size = assertTerminalSize(options.size ?? { columns: 120, rows: 34 });
+  const size = checkedTerminalSize(options.size ?? { columns: 120, rows: 34 });
   const outputBufferBytes = options.outputBufferBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(outputBufferBytes) || outputBufferBytes < 1) {
     throw new RangeError("outputBufferBytes must be a positive safe integer");
@@ -212,8 +213,8 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       }
     },
     resize: async (nextSize) => {
-      assertTerminalSize(nextSize);
-      terminal.resize(nextSize.columns, nextSize.rows);
+      const { columns, rows } = checkedTerminalSize(nextSize);
+      terminal.resize(columns, rows);
     },
     close: async () => kill(),
     kill,

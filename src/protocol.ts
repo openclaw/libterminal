@@ -1,5 +1,6 @@
 import { byteCount, byteWindow, fixedByteView, payloadView, viewByteLength } from "./bytes.js";
 import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export const TERMINAL_WS_MAGIC = 0x5943;
 export const TERMINAL_WS_VERSION = 2;
@@ -257,10 +258,7 @@ export function decodeSubscribePayload(payload: ArrayBufferView): TerminalSubscr
 }
 
 export function encodeResizePayload(size: TerminalSize): Uint8Array {
-  const columns = size.columns;
-  // Preserve validation order when rows is an accessor.
-  const rows = Number.isSafeInteger(columns) ? size.rows : NaN;
-  assertTerminalSize({ columns, rows });
+  const { columns, rows } = checkedTerminalSize(size);
   const payload = new Uint8Array(8);
   const view = new DataView(payload.buffer);
   view.setUint32(0, columns, true);

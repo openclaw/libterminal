@@ -71,6 +71,36 @@ describe("spawnLocalPty", () => {
     expect(output).toContain("PTY_INPUT:hello €");
   }, 10_000);
 
+  it("spawns and resizes with the dimensions read at validation", async () => {
+    const driver = new FakePtyDriver();
+    const size = { columns: 80, rows: 24 };
+    let initial = 0;
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      size,
+      get driver(): PtyDriver {
+        size.columns = 0;
+        return {
+          spawn(_command, _args, options) {
+            initial = options.columns;
+            return driver.spawn();
+          },
+        };
+      },
+    });
+    let reads = 0;
+    await session.resize?.({
+      get columns() {
+        return ++reads === 1 ? 100 : 0;
+      },
+      rows: 25,
+    });
+    expect(initial).toBe(80);
+    expect(driver.sizes).toEqual([{ columns: 100, rows: 25 }]);
+    driver.emitExit(0, 0);
+  });
+
   it("adapts an injected PTY driver into a terminal duplex", async () => {
     const fake = new FakePtyDriver();
     const outputs: string[] = [];

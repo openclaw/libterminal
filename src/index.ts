@@ -43,14 +43,9 @@ export class LibterminalError extends Error {
 }
 
 export function assertTerminalSize(size: TerminalSize): TerminalSize {
-  if (
-    !Number.isSafeInteger(size.columns) ||
-    !Number.isSafeInteger(size.rows) ||
-    size.columns < 1 ||
-    size.rows < 1 ||
-    size.columns > 65_535 ||
-    size.rows > 65_535
-  ) {
+  const columns = size.columns;
+  const rows = Number.isSafeInteger(columns) ? size.rows : NaN;
+  if (!Number.isSafeInteger(rows) || columns < 1 || rows < 1 || columns > 65_535 || rows > 65_535) {
     throw new LibterminalError(
       "invalid_terminal_size",
       `terminal size must be integer columns and rows between 1 and 65535`,

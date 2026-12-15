@@ -8,7 +8,8 @@ import type {
 import { attachTerminalStream } from "./stream.js";
 
 export { attachTerminalStream } from "./stream.js";
-import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
+import { LibterminalError, type TerminalSize } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export {
   createTerminalDefaultColorQueryResponder,
@@ -227,8 +228,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
 
   resize(size: TerminalSize): void {
     this.assertOpen();
-    assertTerminalSize(size);
-    this.terminal.resize(size.columns, size.rows);
+    const { columns, rows } = checkedTerminalSize(size);
+    this.assertOpen();
+    this.terminal.resize(columns, rows);
   }
 
   fit(): void {
