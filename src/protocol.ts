@@ -131,7 +131,7 @@ export function decodeTerminalFrame(
 ): TerminalFrame {
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
   const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
-  const length = viewByteLength(data);
+  const length = readableByteLength(data);
   if (length > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
@@ -227,8 +227,16 @@ export function encodeSubscribePayload(params: {
   return payload;
 }
 
+function readableByteLength(data: ArrayBufferView): number {
+  try {
+    return viewByteLength(data);
+  } catch (cause) {
+    throw new LibterminalError("invalid_frame", "terminal bytes are unreadable", { cause });
+  }
+}
+
 function controlView(payload: ArrayBufferView, size: number, name: string): DataView {
-  if (viewByteLength(payload) !== size) {
+  if (readableByteLength(payload) !== size) {
     throw invalidFrame(`terminal ${name} payload must be exactly ${size} bytes`);
   }
   const bytes = byteWindow(payload, size);

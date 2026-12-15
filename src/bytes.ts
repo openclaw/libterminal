@@ -56,6 +56,21 @@ function fixedBacking(buffer: ArrayBufferLike): boolean {
   return typeof SharedArrayBuffer !== "undefined" && !growable?.get?.call(buffer);
 }
 
+type BufferFactory = {
+  isBuffer(value: unknown): boolean;
+  from(buffer: ArrayBufferLike, offset: number, length: number): Uint8Array;
+};
+
+function hasBufferFactory(value: unknown): value is BufferFactory {
+  return (
+    typeof value === "function" &&
+    "isBuffer" in value &&
+    typeof value.isBuffer === "function" &&
+    "from" in value &&
+    typeof value.from === "function"
+  );
+}
+
 export function payloadView(
   source: ArrayBufferView,
   bytes: Uint8Array,
@@ -64,10 +79,16 @@ export function payloadView(
 ): Uint8Array {
   if (
     Reflect.getPrototypeOf(source) !== Uint8Array.prototype &&
-    typedName.get!.call(source) === "Uint8Array" &&
-    fixedBacking(bytes.buffer)
+    typedName.get!.call(source) === "Uint8Array"
   ) {
     try {
+      const factory: unknown = Reflect.get(globalThis, "Buffer");
+      if (hasBufferFactory(factory) && factory.isBuffer(source)) {
+        return factory.from(bytes.buffer, bytes.byteOffset + start, length);
+      }
+      if (!fixedBacking(bytes.buffer)) {
+        return bytes.subarray(start, start + length);
+      }
       // Only keep a subclass when its species produced the validated, fixed byte window.
       const result = Uint8Array.prototype.subarray.call(source, start, start + length);
       if (

@@ -93,6 +93,44 @@ describe("terminal protocol v2", () => {
     );
   });
 
+  it.each([ArrayBuffer, SharedArrayBuffer])(
+    "preserves Buffer payloads on expandable memory",
+    (Ctor) => {
+      const Expandable: new (n: number, options: { maxByteLength: number }) => ArrayBufferLike =
+        Ctor;
+      const frame = encodeTerminalFrame({
+        type: TerminalMessageType.Output,
+        payload: Uint8Array.of(65, 66),
+      });
+      const backing = new Expandable(frame.length, { maxByteLength: frame.length + 8 });
+      const buffer = Buffer.from(backing, 0, frame.length);
+      buffer.set(frame);
+      const payload = decodeTerminalFrame(buffer).payload;
+      expect(Buffer.isBuffer(payload)).toBe(true);
+      if ("grow" in backing && typeof backing.grow === "function") {
+        backing.grow(frame.length + 8);
+      } else if ("resize" in backing && typeof backing.resize === "function") {
+        backing.resize(frame.length + 8);
+      }
+      expect([...payload]).toEqual([65, 66]);
+      payload.slice(1)[0] = 67;
+      expect(buffer.at(-1)).toBe(67);
+    },
+  );
+
+  it("reports unreadable DataViews through the protocol error code", () => {
+    const data = new DataView(new ArrayBuffer(20));
+    structuredClone(data.buffer, { transfer: [data.buffer] });
+    for (const decode of [
+      decodeTerminalFrame,
+      decodeAckPayload,
+      decodeResizePayload,
+      decodeSubscribePayload,
+    ]) {
+      expect(() => decode(data)).toThrowError(expect.objectContaining({ code: "invalid_frame" }));
+    }
+  });
+
   it("checks the byte window of a wider frame view", () => {
     const frame = encodeTerminalFrame({ type: TerminalMessageType.Ping });
     const padded = new Uint8Array(frame.length * 2);
