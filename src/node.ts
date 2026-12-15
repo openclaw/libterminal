@@ -236,6 +236,25 @@ type AttachedInput = {
 };
 
 const attachedInputs = new WeakMap<NodeJS.ReadStream, AttachedInput>();
+const capturingInput = new WeakSet<NodeJS.ReadStream>();
+
+class StdioCleanup {
+  private failure?: { error: unknown };
+
+  run(action: () => void): void {
+    try {
+      action();
+    } catch (error) {
+      this.failure ??= { error };
+    }
+  }
+
+  finish(): void {
+    if (this.failure) {
+      throw this.failure.error;
+    }
+  }
+}
 
 function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
   const current = attachedInputs.get(stdin);
@@ -243,14 +262,19 @@ function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
     current.attachments++;
     return current;
   }
-  const input = {
-    attachments: 1,
-    previousRaw: stdin.isTTY ? stdin.isRaw : false,
-    previousFlowing: stdin.readableFlowing,
-    rawModeSet: false,
-  };
-  attachedInputs.set(stdin, input);
-  return input;
+  capturingInput.add(stdin);
+  try {
+    const input = {
+      attachments: 1,
+      previousRaw: stdin.isTTY ? stdin.isRaw : false,
+      previousFlowing: stdin.readableFlowing,
+      rawModeSet: false,
+    };
+    attachedInputs.set(stdin, input);
+    return input;
+  } finally {
+    capturingInput.delete(stdin);
+  }
 }
 
 function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
@@ -258,33 +282,35 @@ function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
     return;
   }
   try {
-    let rawFailure: { error: unknown } | undefined;
-    try {
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => {
       if (input.rawModeSet || (stdin.isTTY && stdin.isRaw !== input.previousRaw)) {
         stdin.setRawMode(input.previousRaw);
-        if (input.attachments > 0 && stdin.isTTY && !stdin.isRaw) {
-          stdin.setRawMode(true);
-        }
       }
-    } catch (error) {
-      rawFailure = { error };
-    }
-    // Stream callbacks can synchronously attach another terminal during restoration.
+    });
+    // A host hook may attach a new terminal before returning or throwing.
+    cleanup.run(() => {
+      if (input.attachments > 0 && stdin.isTTY && !stdin.isRaw) {
+        stdin.setRawMode(true);
+      }
+    });
     if (input.attachments === 0 && input.previousFlowing !== true) {
-      try {
-        stdin.pause();
-        if (input.attachments > 0 && stdin.isTTY && !stdin.readableFlowing) {
+      let wasFlowing = false;
+      cleanup.run(() => {
+        wasFlowing = stdin.readableFlowing === true;
+      });
+      cleanup.run(() => {
+        if (input.attachments === 0) {
+          stdin.pause();
+        }
+      });
+      cleanup.run(() => {
+        if (input.attachments > 0 && (wasFlowing || stdin.isTTY) && !stdin.readableFlowing) {
           stdin.resume();
         }
-      } catch (error) {
-        if (!rawFailure) {
-          throw error;
-        }
-      }
+      });
     }
-    if (rawFailure) {
-      throw rawFailure.error;
-    }
+    cleanup.finish();
   } finally {
     if (input.attachments === 0) {
       attachedInputs.delete(stdin);
@@ -301,6 +327,10 @@ export async function attachLocalStdio(
     return;
   }
   const stdin = options?.stdin ?? process.stdin;
+  // A getter may reenter before the first attachment finishes capturing the baseline.
+  if (capturingInput.has(stdin)) {
+    await Promise.resolve();
+  }
   const stdout = options?.stdout ?? process.stdout;
   const output = terminal.output[Symbol.asyncIterator]();
   const failure = new AbortController();
@@ -362,11 +392,17 @@ export async function attachLocalStdio(
     }
   };
   function releasePendingOutputError(): void {
-    stdout.off("error", handleStdoutError);
-    stdout.off("close", releasePendingOutputError);
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => stdout.off("error", handleStdoutError));
+    cleanup.run(() => stdout.off("close", releasePendingOutputError));
+    try {
+      cleanup.finish();
+    } catch (error) {
+      rejectFailure(error);
+    }
   }
 
-  const input = retainInput(stdin);
+  let input: AttachedInput | undefined;
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
@@ -374,7 +410,12 @@ export async function attachLocalStdio(
       abort();
       return;
     }
+    input = retainInput(stdin);
     options?.signal?.addEventListener("abort", abort, { once: true });
+    if (options?.signal?.aborted) {
+      abort();
+      return;
+    }
     if (stdin.isTTY) {
       stdin.setRawMode(true);
       input.rawModeSet = true;
@@ -405,21 +446,25 @@ export async function attachLocalStdio(
   } finally {
     // Queued input must not outlive the attachment, even when an active write is still pending.
     acceptingInput = false;
-    stdin.off("data", writeInput);
-    stdin.off("error", rejectFailure);
-    stdout.off("resize", handleResize);
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => stdin.off("data", writeInput));
+    cleanup.run(() => stdin.off("error", rejectFailure));
+    cleanup.run(() => stdout.off("resize", handleResize));
     if (pendingOutput) {
       // A write callback can fail before the stream emits its error or close event.
       retainingOutputError = true;
-      const outputClosedBeforeSettlement = stdout.closed;
-      stdout.once("close", releasePendingOutputError);
+      let outputClosedBeforeSettlement = false;
+      cleanup.run(() => {
+        outputClosedBeforeSettlement = stdout.closed;
+      });
+      cleanup.run(() => stdout.once("close", releasePendingOutputError));
       void pendingOutput.then(releasePendingOutputError, () => {
         if (stdoutErrorSeen || outputClosedBeforeSettlement) {
           releasePendingOutputError();
         }
       });
     } else {
-      stdout.off("error", handleStdoutError);
+      cleanup.run(() => stdout.off("error", handleStdoutError));
     }
     try {
       if (!outputCompleted) {
@@ -432,10 +477,14 @@ export async function attachLocalStdio(
       }
       await waitForCleanup(pendingResize);
     } finally {
-      stopped.dispose();
-      aborted?.dispose();
-      options?.signal?.removeEventListener("abort", abort);
-      releaseInput(stdin, input);
+      cleanup.run(() => stopped.dispose());
+      cleanup.run(() => aborted?.dispose());
+      cleanup.run(() => options?.signal?.removeEventListener("abort", abort));
+      const retained = input;
+      if (retained) {
+        cleanup.run(() => releaseInput(stdin, retained));
+      }
+      cleanup.finish();
     }
   }
 }

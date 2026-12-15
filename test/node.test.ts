@@ -1116,42 +1116,174 @@ describe("attachLocalStdio", () => {
     expect(stdin.listenerCount("error")).toBe(0);
   });
 
-  it.each(["raw", "pause"])("preserves a new attachment started by %s cleanup", async (step) => {
+  it.each(["raw", "raw throws", "pause"])(
+    "preserves a new attachment started by %s cleanup",
+    async (step) => {
+      const first = createFakeTerminalDuplex();
+      const next = createFakeTerminalDuplex();
+      const rawError = new Error("raw");
+      let onRestore: (() => void) | undefined;
+      let attached: Promise<void> | undefined;
+      const stdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        isRaw: false,
+        setRawMode(raw: boolean) {
+          const replacing = !raw && onRestore && step.startsWith("raw");
+          if (replacing) {
+            onRestore?.();
+          }
+          this.isRaw = raw;
+          if (replacing && step === "raw throws") {
+            throw rawError;
+          }
+        },
+      });
+      stdin.pause();
+      const options = {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      };
+      const previous = attachLocalStdio(first, options);
+      onRestore = () => {
+        onRestore = undefined;
+        attached = attachLocalStdio(next, options);
+      };
+      if (step === "pause") {
+        stdin.once("pause", onRestore);
+      }
+      first.endOutput();
+      if (step === "raw throws") {
+        await expect(previous).rejects.toBe(rawError);
+      } else {
+        await previous;
+      }
+      expect(attached).toBeDefined();
+      expect(stdin.isRaw).toBe(true);
+      expect(stdin.readableFlowing).toBe(true);
+      next.endOutput();
+      await attached;
+      expect(stdin.isRaw).toBe(false);
+      expect(stdin.readableFlowing).toBe(false);
+    },
+  );
+
+  it("captures the original mode once when a getter attaches another terminal", async () => {
+    const stdin = new PassThrough();
     const first = createFakeTerminalDuplex();
-    const next = createFakeTerminalDuplex();
-    let onRestore: (() => void) | undefined;
-    let attached: Promise<void> | undefined;
-    const stdin = Object.assign(new PassThrough(), {
-      isTTY: true,
-      isRaw: false,
-      setRawMode(raw: boolean) {
-        if (!raw && step === "raw") {
-          onRestore?.();
-        }
-        this.isRaw = raw;
-      },
-    });
-    stdin.pause();
+    const nested = createFakeTerminalDuplex();
     const options = {
       stdin: stdin as unknown as NodeJS.ReadStream,
       stdout: new PassThrough() as unknown as NodeJS.WriteStream,
     };
+    let raw = false;
+    let attached: Promise<void> | undefined;
+    let attachNested = true;
+    Object.defineProperties(stdin, {
+      isTTY: { value: true },
+      isRaw: {
+        get() {
+          const before = raw;
+          if (attachNested) {
+            attachNested = false;
+            attached = attachLocalStdio(nested, options);
+          }
+          return before;
+        },
+      },
+      setRawMode: {
+        value: (value: boolean) => {
+          raw = value;
+        },
+      },
+    });
+    stdin.pause();
     const previous = attachLocalStdio(first, options);
-    onRestore = () => {
-      onRestore = undefined;
-      attached = attachLocalStdio(next, options);
-    };
-    if (step === "pause") {
-      stdin.once("pause", onRestore);
-    }
     first.endOutput();
     await previous;
     expect(attached).toBeDefined();
-    expect(stdin.isRaw).toBe(true);
+    expect(raw).toBe(true);
     expect(stdin.readableFlowing).toBe(true);
-    next.endOutput();
+    nested.endOutput();
     await attached;
+    expect(raw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+  });
+
+  it("removes abort listeners after reading the initial stream state fails", async () => {
+    const signal = new AbortController().signal;
+    const stdin = new PassThrough();
+    const failure = new Error("unavailable flow state");
+    Object.defineProperty(stdin, "readableFlowing", {
+      get() {
+        throw failure;
+      },
+    });
+    await expect(
+      attachLocalStdio(createFakeTerminalDuplex(), {
+        signal,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      }),
+    ).rejects.toBe(failure);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  });
+
+  it("releases shared stdin and other listeners after a removal hook throws", async () => {
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(value: boolean) {
+        this.isRaw = value;
+      },
+    });
+    stdin.pause();
+    const stdout = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+    };
+    const first = createFakeTerminalDuplex(),
+      second = createFakeTerminalDuplex();
+    const older = attachLocalStdio(first, options),
+      newer = attachLocalStdio(second, options);
+    const error = new Error("remove");
+    stdin.once("removeListener", () => {
+      throw error;
+    });
+    first.endOutput();
+    await expect(older).rejects.toBe(error);
+    expect(stdin.listenerCount("error")).toBe(1);
+    expect(stdout.listenerCount("resize")).toBe(1);
+    expect(stdin.isRaw).toBe(true);
+    second.endOutput();
+    await newer;
     expect(stdin.isRaw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+    expect(stdin.listenerCount("error")).toBe(0);
+    expect(stdout.listenerCount("resize")).toBe(0);
+  });
+
+  it("keeps a replacement pipe flowing when pause starts its attachment", async () => {
+    const stdin = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    const first = createFakeTerminalDuplex(),
+      second = createFakeTerminalDuplex();
+    const older = attachLocalStdio(first, options);
+    let newer: Promise<void> | undefined;
+    stdin.once("pause", () => {
+      newer = attachLocalStdio(second, options);
+    });
+    first.endOutput();
+    await older;
+    expect(newer).toBeDefined();
+    stdin.write(Buffer.from([7]));
+    await setImmediate();
+    expect(second.writes).toEqual([Uint8Array.of(7)]);
+    second.endOutput();
+    await newer;
     expect(stdin.readableFlowing).toBe(false);
   });
 
