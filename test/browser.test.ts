@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
@@ -497,6 +497,40 @@ describe("createGhosttyTerminal", () => {
 });
 
 describe("attachTerminalStream", () => {
+  it.each(["pending", "rejected"] as const)(
+    "releases the iterator and abort listener on setup failure with a %s return",
+    async (cleanup) => {
+      const signal = new AbortController().signal;
+      const add = signal.addEventListener.bind(signal);
+      const remove = signal.removeEventListener.bind(signal);
+      const cause = new Error("listener installation failed");
+      signal.addEventListener = (...args) => {
+        add(...args);
+        throw cause;
+      };
+      signal.removeEventListener = (...args) => {
+        remove(...args);
+        throw new Error("listener removal failed");
+      };
+      const next = vi.fn(async () => ({ done: true as const, value: undefined }));
+      const returned = vi.fn(() =>
+        cleanup === "rejected"
+          ? Promise.reject(new Error("return failed"))
+          : new Promise<never>(() => {}),
+      );
+      await expect(
+        attachTerminalStream(
+          { write: vi.fn() },
+          { [Symbol.asyncIterator]: () => ({ next, return: returned }) },
+          signal,
+        ),
+      ).rejects.toBe(cause);
+      expect(returned).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("keeps the browser export identical to the renderer-neutral stream export", async () => {
     const stream = await import("../src/stream.js");
     expect(attachTerminalStream).toBe(stream.attachTerminalStream);

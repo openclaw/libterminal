@@ -6,7 +6,16 @@ export class AbortWaiter {
   private readonly abort = () => this.wake?.();
 
   constructor(private readonly signal: AbortSignal) {
-    signal.addEventListener("abort", this.abort, { once: true });
+    try {
+      signal.addEventListener("abort", this.abort, { once: true });
+    } catch (error) {
+      try {
+        signal.removeEventListener("abort", this.abort);
+      } catch {
+        // A custom signal can install its listener before throwing.
+      }
+      throw error;
+    }
   }
 
   next(): Promise<typeof abortedResult> {

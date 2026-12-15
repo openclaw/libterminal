@@ -13,9 +13,10 @@ export async function attachTerminalStream(
   signal?: AbortSignal,
 ): Promise<void> {
   const iterator = source[Symbol.asyncIterator]();
-  const aborted = signal && new AbortWaiter(signal);
+  let aborted: AbortWaiter | undefined;
   let completed = false;
   try {
+    aborted = signal && new AbortWaiter(signal);
     for (;;) {
       if (signal?.aborted) {
         return;
@@ -38,6 +39,9 @@ export async function attachTerminalStream(
         const returned = iterator.return?.();
         if (aborted) {
           await Promise.race([aborted.next(), returned]);
+        } else if (signal) {
+          // Listener installation failed. Start cleanup without blocking the setup error.
+          void Promise.resolve(returned).catch(() => {});
         } else {
           await returned;
         }
