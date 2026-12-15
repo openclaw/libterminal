@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Report failures from overridden automatic batch flush and stop methods through `onError`, including synchronous throws.
+
 - Schedule later batch writes after a timer-triggered flush override rejects or defers delivery.
 
 - Preserve a non-leading UTF-8 byte-order mark written to a local PTY after a split malformed sequence.

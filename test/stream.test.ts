@@ -437,6 +437,59 @@ describe("BatchPublisher", () => {
     expect(batches).toEqual(["abcd", "ef"]);
   });
 
+  it.each(["threshold", "timer", "abort"] as const)(
+    "reports a synchronous override failure once on automatic %s",
+    async (trigger) => {
+      vi.useFakeTimers();
+      try {
+        const failure = new Error("publisher override failed");
+        const onError = vi.fn();
+        const controller = new AbortController();
+        const publisher = new BatchPublisher(async () => {}, {
+          maxBatchBytes: trigger === "threshold" ? 1 : 8,
+          flushIntervalMs: 5,
+          onError,
+          signal: controller.signal,
+        });
+        const method = trigger === "abort" ? "stop" : "flush";
+        const override = vi.spyOn(publisher, method).mockImplementation(() => {
+          throw failure;
+        });
+        const attempts = trigger === "abort" ? 1 : 2;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          if (trigger === "abort") {
+            controller.abort();
+          } else {
+            publisher.write(bytes("a"));
+            if (trigger === "timer") {
+              await vi.advanceTimersByTimeAsync(5);
+            }
+          }
+        }
+        await Promise.resolve();
+        expect(override).toHaveBeenCalledTimes(attempts);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+        override.mockRestore();
+        await publisher.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("observes a returned native promise without reading its catch property", async () => {
+    const publisher = new BatchPublisher(async () => {}, { maxBatchBytes: 1 });
+    const completed = Promise.resolve();
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected catch lookup");
+    });
+    Object.defineProperty(completed, "catch", { get: readCatch });
+    vi.spyOn(publisher, "flush").mockReturnValueOnce(completed);
+    publisher.write(bytes("a"));
+    await publisher.stop();
+    expect(readCatch).not.toHaveBeenCalled();
+  });
+
   it("schedules the next write after a timer flush override rejects", async () => {
     vi.useFakeTimers();
     try {
