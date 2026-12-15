@@ -160,7 +160,7 @@ describe("createGhosttyTerminal", () => {
       dispose = released;
     }
     class Terminal extends TestGhosttyTerminal {
-      loadAddon(addon: FitAddon) {
+      loadAddon(addon?: FitAddon) {
         expect(addon).toBeInstanceOf(FitAddon);
         throw failure;
       }
