@@ -112,6 +112,23 @@ describe("terminal protocol v2", () => {
     }
   });
 
+  it("distinguishes a genuinely empty payload from an out-of-bounds resizable view", () => {
+    const ResizableBuffer: new (bytes: number, options: { maxByteLength: number }) => ArrayBuffer =
+      ArrayBuffer;
+    const buffer = new ResizableBuffer(8, { maxByteLength: 16 });
+    const invalid = new Uint8Array(buffer, 4, 4);
+    const empty = new Uint8Array(buffer, 0, 0);
+    if (!("resize" in buffer) || typeof buffer.resize !== "function") {
+      throw new Error("expected a resizable buffer");
+    }
+    buffer.resize(2);
+    const type = TerminalMessageType.Output;
+    expect(() => encodeTerminalFrame({ type, payload: invalid })).toThrow(TypeError);
+    expect(decodeTerminalFrame(encodeTerminalFrame({ type, payload: empty })).payload.length).toBe(
+      0,
+    );
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(

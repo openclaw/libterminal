@@ -128,6 +128,11 @@ export function encodeTerminalFrame(
   offset += sessionIdBytes.length;
   view.setUint32(offset, payloadLength, true);
   offset += 4;
+  if (payloadLength === 0) {
+    // An out-of-bounds or detached view also reports zero. Validate its internal slots.
+    Uint8Array.prototype.values.call(payload);
+    return frame;
+  }
   // A length-tracking view can grow on another thread between framing and copying.
   const fixedPayload = new Uint8Array(
     backingBuffer.get!.call(payload),
