@@ -22,13 +22,49 @@ const typedFields = viewFields(typedArray);
 const dataViewFields = viewFields(DataView.prototype);
 const typedName = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag)!;
 
-export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
+function fieldsOf(view: ArrayBufferView) {
   // The intrinsic returns undefined for DataView, including views from another realm.
-  const fields = typedName.get!.call(view) === undefined ? dataViewFields : typedFields;
-  const buffer = fields.buffer.get!.call(view);
-  const offset = fields.byteOffset.get!.call(view);
-  const length = fields.byteLength.get!.call(view);
-  return new Uint8Array(new Uint8Array(buffer, offset, length));
+  return typedName.get!.call(view) === undefined ? dataViewFields : typedFields;
+}
+
+export function viewByteLength(view: ArrayBufferView): number {
+  return fieldsOf(view).byteLength.get!.call(view);
+}
+
+export function byteWindow(view: ArrayBufferView, length: number): Uint8Array {
+  const fields = fieldsOf(view);
+  if (fields === typedFields && length === 0) {
+    Uint8Array.prototype.values.call(view);
+  }
+  return new Uint8Array(fields.buffer.get!.call(view), fields.byteOffset.get!.call(view), length);
+}
+
+export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(byteWindow(view, viewByteLength(view)));
+}
+
+export function payloadView(
+  source: Uint8Array,
+  bytes: Uint8Array,
+  start: number,
+  length: number,
+): Uint8Array {
+  if (
+    Reflect.getPrototypeOf(source) !== Uint8Array.prototype &&
+    typedName.get!.call(source) === "Uint8Array"
+  ) {
+    // Keep a Buffer or subclass only when its species produced the validated byte window.
+    const result = Uint8Array.prototype.subarray.call(source, start, start + length);
+    if (
+      typedName.get!.call(result) === "Uint8Array" &&
+      typedFields.buffer.get!.call(result) === bytes.buffer &&
+      typedFields.byteOffset.get!.call(result) === bytes.byteOffset + start &&
+      byteCount(result) === length
+    ) {
+      return result;
+    }
+  }
+  return bytes.subarray(start, start + length);
 }
 
 export function byteCount(bytes: Uint8Array): number {

@@ -77,6 +77,22 @@ describe("terminal protocol v2", () => {
     expect(rows).not.toHaveBeenCalled();
   });
 
+  it("keeps Node Buffer payload subviews and checks the byte length of control views", () => {
+    const input = Buffer.from(
+      encodeTerminalFrame({ type: TerminalMessageType.Output, payload: Uint8Array.of(65, 66) }),
+    );
+    const { payload } = decodeTerminalFrame(input);
+    expect(Buffer.isBuffer(payload)).toBe(true);
+    payload.slice(1)[0] = 67;
+    expect(input.at(-1)).toBe(67);
+    const ack = Uint8Array.of(7, 0, 0, 0);
+    expect(decodeAckPayload(new DataView(ack.buffer))).toBe(7);
+    expect(decodeAckPayload(new Uint16Array(ack.buffer))).toBe(7);
+    expect(() => decodeAckPayload(new Uint16Array(4))).toThrowError(
+      expect.objectContaining({ code: "invalid_frame" }),
+    );
+  });
+
   it("decodes the actual view and preserves payload aliasing", () => {
     const frame = encodeTerminalFrame({
       type: TerminalMessageType.Output,

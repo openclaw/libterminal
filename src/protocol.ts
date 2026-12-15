@@ -1,4 +1,4 @@
-import { byteCount, fixedByteView } from "./bytes.js";
+import { byteCount, byteWindow, fixedByteView, payloadView, viewByteLength } from "./bytes.js";
 import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
 
 export const TERMINAL_WS_MAGIC = 0x5943;
@@ -182,7 +182,7 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
   return {
     type,
     sessionId,
-    payload: bytes.subarray(offset, offset + payloadLength),
+    payload: payloadView(data, bytes, offset, payloadLength),
   };
 }
 
@@ -224,15 +224,15 @@ export function encodeSubscribePayload(params: {
   return payload;
 }
 
-function controlView(payload: Uint8Array, size: number, name: string): DataView {
-  if (byteCount(payload) !== size) {
+function controlView(payload: ArrayBufferView, size: number, name: string): DataView {
+  if (viewByteLength(payload) !== size) {
     throw invalidFrame(`terminal ${name} payload must be exactly ${size} bytes`);
   }
-  const bytes = fixedByteView(payload, size);
+  const bytes = byteWindow(payload, size);
   return new DataView(bytes.buffer, bytes.byteOffset, size);
 }
 
-export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
+export function decodeSubscribePayload(payload: ArrayBufferView): TerminalSubscribe {
   const view = controlView(payload, 20, "subscribe");
   const decoded = {
     flags: view.getUint32(0, true),
@@ -257,7 +257,7 @@ export function encodeResizePayload(size: TerminalSize): Uint8Array {
   return payload;
 }
 
-export function decodeResizePayload(payload: Uint8Array): TerminalSize {
+export function decodeResizePayload(payload: ArrayBufferView): TerminalSize {
   const view = controlView(payload, 8, "resize");
   return assertTerminalSize({
     columns: view.getUint32(0, true),
@@ -272,7 +272,7 @@ export function encodeAckPayload(bytes: number): Uint8Array {
   return payload;
 }
 
-export function decodeAckPayload(payload: Uint8Array): number {
+export function decodeAckPayload(payload: ArrayBufferView): number {
   return controlView(payload, 4, "acknowledgement").getUint32(0, true);
 }
 
