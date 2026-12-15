@@ -42,7 +42,8 @@ function assetResponseInit(init: ResponseInit | undefined, headers: Headers): Re
     if (key === "headers" || !Object.prototype.propertyIsEnumerable.call(init, key)) {
       continue;
     }
-    if (key === "statusText") {
+    // An enumerable own status has its own position among the Worker options.
+    if (key === "statusText" && !Object.prototype.propertyIsEnumerable.call(init, "status")) {
       readStatus();
     }
     if (!Object.hasOwn(options, key)) {

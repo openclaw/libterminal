@@ -111,6 +111,21 @@ describe("Worker Ghostty assets", () => {
     expect(status).toBe(503);
   });
 
+  it("retains an own status getter that follows status text and a Worker option", () => {
+    let status = 201;
+    const init = {
+      statusText: "Result",
+      get encodeBody() {
+        status = 503;
+        return "automatic";
+      },
+      get status() {
+        return status;
+      },
+    };
+    expect(createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init)?.status).toBe(503);
+  });
+
   it("reads caller headers once before the other response options", () => {
     const reads: string[] = [];
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {
