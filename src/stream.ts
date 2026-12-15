@@ -1,6 +1,6 @@
 import { abortedResult, AbortWaiter } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
-import { byteCount, concatenateBytes, copyByteSuffix, stableByteSource } from "./bytes.js";
+import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 
 export type TerminalStreamTarget = {
@@ -162,7 +162,7 @@ export class TerminalFanout {
     if (length === 0) {
       return;
     }
-    const view = stableByteSource(bytes, length);
+    const view = fixedByteView(bytes, length);
     this.replay.append(view);
     // Finish queue mutations before callbacks can publish again or replace subscribers.
     const subscribers = [...this.subscribers];
