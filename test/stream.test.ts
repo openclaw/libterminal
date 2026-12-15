@@ -437,6 +437,26 @@ describe("BatchPublisher", () => {
     expect(batches).toEqual(["abcd", "ef"]);
   });
 
+  it("subscribes to the same signal it checked during construction", async () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const sink = vi.fn(async () => {});
+    let reads = 0;
+    const publisher = new BatchPublisher(sink, {
+      get signal() {
+        reads += 1;
+        return reads === 1 ? first.signal : second.signal;
+      },
+    });
+
+    first.abort();
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+    expect(reads).toBe(1);
+  });
+
   it("ignores writes when constructed with an already-aborted signal", async () => {
     const controller = new AbortController();
     controller.abort();

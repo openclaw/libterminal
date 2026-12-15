@@ -306,11 +306,12 @@ export class BatchPublisher {
     if (!Number.isSafeInteger(this.flushIntervalMs) || this.flushIntervalMs < 0) {
       throw new RangeError("flushIntervalMs must be a non-negative safe integer");
     }
-    if (options?.signal?.aborted) {
+    const signal = options?.signal;
+    if (signal?.aborted) {
       this.stopped = true;
       return;
     }
-    this.abortSignal = options?.signal;
+    this.abortSignal = signal;
     this.abortHandler = () => void this.stop().catch((error: unknown) => this.reportFailure(error));
     this.abortSignal?.addEventListener("abort", this.abortHandler, { once: true });
   }
