@@ -158,6 +158,27 @@ describe("Worker Ghostty assets", () => {
     );
   });
 
+  it("propagates an earlier option getter failure before inspecting later descriptors", () => {
+    const original = new Error("status text failed");
+    const init = new Proxy(
+      {
+        get statusText(): string {
+          throw original;
+        },
+        status: 202,
+      },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === "status") throw new Error("later descriptor");
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      },
+    );
+    expect(() => createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, init)).toThrow(
+      original,
+    );
+  });
+
   it("reads caller headers once before the other response options", () => {
     const reads: string[] = [];
     const response = createGhosttyAssetResponse(GHOSTTY_ASSET_PATHS.browserExternal, {
