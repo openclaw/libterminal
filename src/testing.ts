@@ -145,7 +145,7 @@ export class ManualClock {
       this.tasks.delete(next.id);
       next.callback();
     }
-    this.currentTime = target;
+    this.currentTime = Math.max(this.currentTime, target);
   }
 
   private nextTask(target: number): { id: number; at: number; callback: () => void } | undefined {

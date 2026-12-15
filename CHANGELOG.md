@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep the manual test clock monotonic when a timer callback advances it recursively.
+
 - Bound cancellation and failure handlers during long-running terminal stream and stdio attachments.
 
 - Close the Worker bridge and report capture failures when a transport delivers a detached buffer.

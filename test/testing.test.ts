@@ -59,6 +59,19 @@ describe("testing helpers", () => {
     expect(terminal.closeReasons).toEqual(["done"]);
   });
 
+  it("keeps time monotonic when a callback advances the clock", () => {
+    const clock = new ManualClock();
+    const observed: number[] = [];
+    clock.setTimeout(() => {
+      observed.push(clock.now());
+      clock.advanceBy(20);
+    }, 5);
+    clock.setTimeout(() => observed.push(clock.now()), 15);
+    clock.advanceBy(10);
+    expect(observed).toEqual([5, 15]);
+    expect(clock.now()).toBe(25);
+  });
+
   it("runs manual-clock tasks deterministically", () => {
     const clock = new ManualClock();
     const events: string[] = [];
