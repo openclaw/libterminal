@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Deliver WebSocket ArrayBuffers from other JavaScript realms as owned binary messages in the browser hub and Worker bridge.
+
 - Preserve default-color queries split across long OSC fields while bounding retained parser state.
 
 - Release a batch publisher's abort listener when its sink fails.

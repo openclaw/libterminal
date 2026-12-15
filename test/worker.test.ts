@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { runInNewContext } from "node:vm";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { FakeWebSocket } from "../src/testing.js";
 import {
@@ -13,6 +14,22 @@ function redactTestToken(reason: string): string {
 }
 
 describe("bridgeWebSockets", () => {
+  it("captures binary messages created in another realm", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const bridge = bridgeWebSockets(left, right);
+    const foreign = runInNewContext("Uint8Array.of(4, 2).buffer") as ArrayBuffer;
+    left.receive(foreign);
+    new Uint8Array(foreign).fill(0);
+    try {
+      await vi.waitFor(() => expect(right.sent).toHaveLength(1));
+      expect(right.sent[0]).toEqual(Uint8Array.of(4, 2).buffer);
+    } finally {
+      bridge.close();
+      await bridge.completed;
+    }
+  });
+
   it("accepts native WebSocket types", () => {
     expectTypeOf<WebSocket>().toExtend<Parameters<typeof bridgeWebSockets>[0]>();
     expectTypeOf<WebSocket>().toExtend<Parameters<typeof bridgeWebSockets>[1]>();

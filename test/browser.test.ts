@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import {
   TerminalHubClient,
@@ -335,7 +336,7 @@ describe("TerminalHubClient", () => {
     socket.emitClose();
   });
 
-  it.each(["Buffer", "ArrayBuffer", "DataView"])(
+  it.each(["Buffer", "ArrayBuffer", "foreign ArrayBuffer", "DataView"])(
     "captures %s bytes before queuing frame delivery",
     async (kind) => {
       const socket = new TestTerminalHubSocket();
@@ -353,9 +354,12 @@ describe("TerminalHubClient", () => {
           payload: new TextEncoder().encode("safe"),
         }),
       );
-      const buffer = ownedArrayBuffer(source);
+      const buffer =
+        kind === "foreign ArrayBuffer"
+          ? (runInNewContext("Uint8Array.from(source).buffer", { source }) as ArrayBuffer)
+          : ownedArrayBuffer(source);
       socket.receive(
-        kind === "Buffer" ? source : kind === "ArrayBuffer" ? buffer : new DataView(buffer),
+        kind === "Buffer" ? source : kind === "DataView" ? new DataView(buffer) : buffer,
       );
       source.fill(0);
       new Uint8Array(buffer).fill(0);

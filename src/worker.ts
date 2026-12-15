@@ -1,4 +1,4 @@
-import { hasArrayBuffer } from "./bytes.js";
+import { hasArrayBuffer, isArrayBuffer } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
 
@@ -305,7 +305,7 @@ export function sendOutputAcknowledgement(socket: WebSocketLike, bytes: number):
 }
 
 export async function normalizeWebSocketMessageData(data: unknown): Promise<WebSocketPayload> {
-  if (typeof data === "string" || data instanceof ArrayBuffer) {
+  if (typeof data === "string" || isArrayBuffer(data)) {
     return data;
   }
   if (ArrayBuffer.isView(data)) {
@@ -324,8 +324,8 @@ export async function normalizeWebSocketMessageData(data: unknown): Promise<WebS
 
 function captureWebSocketMessageData(data: unknown): unknown {
   // Transports may reuse mutable backing storage as soon as the listener returns.
-  if (data instanceof ArrayBuffer) {
-    return data.slice(0);
+  if (isArrayBuffer(data)) {
+    return new Uint8Array(new Uint8Array(data)).buffer;
   }
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)).buffer;

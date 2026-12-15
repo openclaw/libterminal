@@ -1,4 +1,4 @@
-import { hasArrayBuffer } from "./bytes.js";
+import { hasArrayBuffer, isArrayBuffer } from "./bytes.js";
 import {
   TerminalMessageType,
   encodeTerminalFrame,
@@ -226,7 +226,7 @@ function defaultTerminalHubSocketFactory(url: string): TerminalHubWebSocket {
 }
 
 async function terminalFrameBytes(data: unknown): Promise<Uint8Array> {
-  if (data instanceof ArrayBuffer) {
+  if (isArrayBuffer(data)) {
     return new Uint8Array(new Uint8Array(data));
   }
   if (ArrayBuffer.isView(data)) {
