@@ -497,7 +497,7 @@ describe("createGhosttyTerminal", () => {
 });
 
 describe("attachTerminalStream", () => {
-  it.each(["pending", "rejected"] as const)(
+  it.each(["pending", "rejected", "throwing catch getter"] as const)(
     "releases the iterator and abort listener on setup failure with a %s return",
     async (cleanup) => {
       const signal = new AbortController().signal;
@@ -514,11 +514,17 @@ describe("attachTerminalStream", () => {
         throw new Error("listener removal failed");
       };
       const next = vi.fn(async () => ({ done: true as const, value: undefined }));
-      const returned = vi.fn(() =>
-        cleanup === "rejected"
-          ? Promise.reject(new Error("return failed"))
-          : new Promise<never>(() => {}),
-      );
+      const readCatch = vi.fn(() => {
+        throw new Error("unexpected promise method access");
+      });
+      const returned = vi.fn(() => {
+        if (cleanup === "pending") return new Promise<never>(() => {});
+        const result = Promise.reject<never>(new Error("return failed"));
+        if (cleanup === "throwing catch getter") {
+          Object.defineProperty(result, "catch", { get: readCatch });
+        }
+        return result;
+      });
       await expect(
         attachTerminalStream(
           { write: vi.fn() },
@@ -527,6 +533,7 @@ describe("attachTerminalStream", () => {
         ),
       ).rejects.toBe(cause);
       expect(returned).toHaveBeenCalledOnce();
+      expect(readCatch).not.toHaveBeenCalled();
       expect(next).not.toHaveBeenCalled();
       expect(getEventListeners(signal, "abort")).toHaveLength(0);
     },

@@ -1,4 +1,4 @@
-import { abortedResult, AbortWaiter } from "./abort.js";
+import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
@@ -41,7 +41,7 @@ export async function attachTerminalStream(
           await Promise.race([aborted.next(), returned]);
         } else if (signal) {
           // Listener installation failed. Start cleanup without blocking the setup error.
-          void Promise.resolve(returned).catch(() => {});
+          void ignoreCleanupFailure(returned);
         } else {
           await returned;
         }
