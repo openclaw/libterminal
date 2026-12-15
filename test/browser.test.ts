@@ -1078,13 +1078,19 @@ describe("TerminalHubClient", () => {
         onClose: () => events.push("close"),
         onError: (error) => {
           events.push(error === failure ? "send error" : "unexpected error");
-          if (mode === "error closes") client.close();
+          if (mode === "error closes") {
+            client.close();
+          }
         },
       });
       socket.send = () => {
-        if (mode === "send failure" || mode === "error closes") throw failure;
+        if (mode === "send failure" || mode === "error closes") {
+          throw failure;
+        }
         socket.emitClose();
-        if (mode === "replace") client.connect();
+        if (mode === "replace") {
+          client.connect();
+        }
       };
       client.connect();
       socket.open();
@@ -1116,7 +1122,9 @@ describe("TerminalHubClient", () => {
         socketFactory: () => sockets.shift()!,
         get onOpen() {
           reads++;
-          if (pending && mode === "callback getter") replace();
+          if (pending && mode === "callback getter") {
+            replace();
+          }
           return function (this: unknown) {
             receivers.push(this);
           };
@@ -1133,7 +1141,9 @@ describe("TerminalHubClient", () => {
         Object.defineProperty(socket, "readyState", {
           get() {
             const observed = state;
-            if (pending) replace();
+            if (pending) {
+              replace();
+            }
             return observed;
           },
           set(value: number) {
@@ -1143,12 +1153,16 @@ describe("TerminalHubClient", () => {
       }
       socket.send = () => {
         pending = true;
-        if (mode === "closing") socket.readyState = 2;
+        if (mode === "closing") {
+          socket.readyState = 2;
+        }
       };
       client.connect();
       socket.open();
       expect(receivers).toEqual([]);
-      if (mode === "closing") replace();
+      if (mode === "closing") {
+        replace();
+      }
       replacement.open();
       expect(receivers).toHaveLength(1);
       expect(receivers[0]).toBe(options);
