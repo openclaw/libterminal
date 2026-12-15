@@ -779,6 +779,42 @@ describe("TerminalHubClient", () => {
     },
   );
 
+  it("keeps older deferred connects from reopening notifications after a caller close", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new TestTerminalHubSocket();
+      const replacement = new TestTerminalHubSocket();
+      const onOpen = vi.fn();
+      const factory = vi
+        .fn(() => replacement)
+        .mockImplementationOnce(() => {
+          for (let i = 0; i < 129; i++) {
+            client.connect();
+          }
+          return socket;
+        });
+      const client = new TerminalHubClient({
+        url: "ws://example.test",
+        socketFactory: factory,
+        onOpen,
+      });
+      client.connect();
+      client.close();
+      // The first deferred slice runs before this event; the close is farther back in the queue.
+      setTimeout(() => socket.open(), 0);
+      await vi.runAllTimersAsync();
+      expect(socket.sent).toHaveLength(0);
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(socket.listenerCount).toBe(0);
+      client.connect();
+      replacement.open();
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(replacement.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets a recovery timer run between repeated synchronous acquisition failures", async () => {
     vi.useFakeTimers();
     try {

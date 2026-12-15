@@ -55,6 +55,7 @@ export class TerminalHubClient {
   private setupRequests?: Array<() => void>;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByCaller = false;
+  private latestClose?: symbol;
 
   constructor(options: TerminalHubClientOptions) {
     this.options = options;
@@ -65,14 +66,15 @@ export class TerminalHubClient {
   }
 
   connect(): void {
+    const latestClose = this.latestClose;
     if (this.setupRequests) {
-      this.setupRequests.push(() => this.connectSocket());
+      this.setupRequests.push(() => this.connectSocket(latestClose));
       return;
     }
     const requests: Array<() => void> = [];
     this.setupRequests = requests;
     try {
-      this.connectSocket();
+      this.connectSocket(latestClose);
     } finally {
       this.drainSetupRequests(requests);
     }
@@ -95,8 +97,11 @@ export class TerminalHubClient {
     setTimeout(() => this.drainSetupRequests(requests), 0);
   }
 
-  private connectSocket(): void {
-    this.closedByCaller = false;
+  private connectSocket(latestClose: symbol | undefined): void {
+    // A deferred operation can run after a newer close has suppressed incoming events.
+    if (this.latestClose === latestClose) {
+      this.closedByCaller = false;
+    }
     if (this.socket && this.socket.readyState < WEB_SOCKET_CLOSING) {
       return;
     }
@@ -172,6 +177,7 @@ export class TerminalHubClient {
   }
 
   close(code = 1000, reason = "terminal hub closed"): void {
+    this.latestClose = Symbol();
     if (this.setupRequests) {
       this.closedByCaller = true;
       this.clearReconnectTimer();
