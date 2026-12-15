@@ -311,9 +311,27 @@ export class BatchPublisher {
       this.stopped = true;
       return;
     }
+    if (!signal) {
+      return;
+    }
+    const abort = () => void this.stop().catch((error: unknown) => this.reportFailure(error));
+    try {
+      signal.addEventListener("abort", abort, { once: true });
+      this.stopped ||= signal.aborted;
+    } catch (error) {
+      try {
+        signal.removeEventListener("abort", abort);
+      } catch {
+        // Preserve the registration error after attempting to release the listener.
+      }
+      throw error;
+    }
+    if (this.stopped) {
+      signal.removeEventListener("abort", abort);
+      return;
+    }
     this.abortSignal = signal;
-    this.abortHandler = () => void this.stop().catch((error: unknown) => this.reportFailure(error));
-    this.abortSignal?.addEventListener("abort", this.abortHandler, { once: true });
+    this.abortHandler = abort;
   }
 
   write(bytes: Uint8Array): void {

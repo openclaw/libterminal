@@ -472,6 +472,42 @@ describe("BatchPublisher", () => {
     expect(batches).toEqual([]);
   });
 
+  it("honors abort during publisher listener installation", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const add = signal.addEventListener.bind(signal);
+    const remove = vi.spyOn(signal, "removeEventListener");
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      controller.abort();
+      add(...args);
+    });
+    const sink = vi.fn(async () => {});
+    const publisher = new BatchPublisher(sink, { signal });
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("removes a partially installed abort listener and retains the setup error", () => {
+    const { signal } = new AbortController();
+    const add = signal.addEventListener.bind(signal);
+    const setupError = new Error("registration failed");
+    const install = vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      throw setupError;
+    });
+    const remove = signal.removeEventListener.bind(signal);
+    const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+      remove(...args);
+      throw new Error("removal failed");
+    });
+
+    expect(() => new BatchPublisher(async () => {}, { signal })).toThrow(setupError);
+    expect(cleanup).toHaveBeenCalledWith("abort", install.mock.calls[0]?.[1]);
+  });
+
   it("stops buffering after the sink fails", async () => {
     const errors: unknown[] = [];
     let rejectSink!: (error: unknown) => void;
