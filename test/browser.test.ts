@@ -779,6 +779,44 @@ describe("TerminalHubClient", () => {
     },
   );
 
+  it("lets a recovery timer run between repeated synchronous acquisition failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new TestTerminalHubSocket();
+      let ready = false;
+      let failures = 0;
+      const factory = vi.fn(() => {
+        if (!ready) {
+          throw new Error("temporarily unavailable");
+        }
+        return socket;
+      });
+      const client = new TerminalHubClient({
+        url: "ws://example.test",
+        socketFactory: factory,
+        onError() {
+          // Bound the regression even if a synchronous drain never yields.
+          if (++failures < 256) {
+            client.connect();
+          }
+        },
+      });
+      setTimeout(() => {
+        ready = true;
+      }, 0);
+      client.connect();
+      expect(failures).toBeGreaterThan(0);
+      expect(failures).toBeLessThan(256);
+      await vi.runAllTimersAsync();
+      expect(factory).toHaveBeenCalledTimes(failures + 1);
+      socket.open();
+      expect(client.isOpen).toBe(true);
+      expect(socket.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("applies a close from onClose after an already queued reconnect", () => {
     const first = new TestTerminalHubSocket();
     const next = new TestTerminalHubSocket();

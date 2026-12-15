@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Honor close and reconnect requests made while resolving the hub URL or acquiring its socket.
+- Honor close and reconnect requests made while resolving the hub URL or acquiring its socket. Drain reentrant requests in call order and yield between large batches so a synchronous retry loop can recover.
 
 - Skip the hub open callback when sending Hello closes or replaces the connection.
 

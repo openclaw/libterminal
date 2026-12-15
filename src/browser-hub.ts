@@ -46,6 +46,7 @@ export type TerminalHubClientOptions = {
 const textEncoder = new TextEncoder();
 const WEB_SOCKET_CLOSING = 2;
 const WEB_SOCKET_OPEN = 1;
+const MAX_SETUP_REQUESTS_PER_TURN = 64;
 
 export class TerminalHubClient {
   private readonly options: TerminalHubClientOptions;
@@ -73,12 +74,25 @@ export class TerminalHubClient {
     try {
       this.connectSocket();
     } finally {
-      // Synchronous callbacks append behind requests already waiting in this turn.
-      for (const request of requests) {
-        this.notify(request);
-      }
-      this.setupRequests = undefined;
+      this.drainSetupRequests(requests);
     }
+  }
+
+  private drainSetupRequests(requests: Array<() => void>): void {
+    let count = 0;
+    for (const request of requests) {
+      this.notify(request);
+      if (++count === MAX_SETUP_REQUESTS_PER_TURN) {
+        break;
+      }
+    }
+    if (count === requests.length) {
+      this.setupRequests = undefined;
+      return;
+    }
+    // Keep the same FIFO across turns so a synchronous retry loop yields to host I/O.
+    requests.splice(0, count);
+    setTimeout(() => this.drainSetupRequests(requests), 0);
   }
 
   private connectSocket(): void {
