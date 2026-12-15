@@ -171,7 +171,12 @@ export class TerminalHubClient {
       }
       this.send({ type: TerminalMessageType.Hello });
       if (acceptsMessages()) {
-        this.notify(() => this.options.onOpen?.());
+        this.notify(() => {
+          const onOpen = this.options.onOpen;
+          if (onOpen != null && acceptsMessages() && this.isOpen && acceptsMessages()) {
+            Reflect.apply(onOpen, this.options, []);
+          }
+        });
       }
     };
   }

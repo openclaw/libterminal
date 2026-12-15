@@ -1102,6 +1102,60 @@ describe("TerminalHubClient", () => {
     },
   );
 
+  it.each(["callback getter", "ready getter", "closing"] as const)(
+    "skips an open notification retired by the %s",
+    (mode) => {
+      const socket = new TestTerminalHubSocket();
+      const replacement = new TestTerminalHubSocket();
+      const sockets = [socket, replacement];
+      const receivers: unknown[] = [];
+      let pending = false;
+      let reads = 0;
+      const options = {
+        url: "wss://terminal.example",
+        socketFactory: () => sockets.shift()!,
+        get onOpen() {
+          reads++;
+          if (pending && mode === "callback getter") replace();
+          return function (this: unknown) {
+            receivers.push(this);
+          };
+        },
+      };
+      const client = new TerminalHubClient(options);
+      function replace() {
+        pending = false;
+        socket.emitClose();
+        client.connect();
+      }
+      if (mode === "ready getter") {
+        let state = socket.readyState;
+        Object.defineProperty(socket, "readyState", {
+          get() {
+            const observed = state;
+            if (pending) replace();
+            return observed;
+          },
+          set(value: number) {
+            state = value;
+          },
+        });
+      }
+      socket.send = () => {
+        pending = true;
+        if (mode === "closing") socket.readyState = 2;
+      };
+      client.connect();
+      socket.open();
+      expect(receivers).toEqual([]);
+      if (mode === "closing") replace();
+      replacement.open();
+      expect(receivers).toHaveLength(1);
+      expect(receivers[0]).toBe(options);
+      expect(reads).toBeLessThanOrEqual(2);
+    },
+  );
+
   it("sends the protocol hello and delivers decoded frames in order", async () => {
     const socket = new TestTerminalHubSocket();
     const frames: Array<{ sessionId: string; payload: string }> = [];
