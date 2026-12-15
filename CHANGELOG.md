@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Release the remaining browser renderer handles when a disposer throws and preserve startup failures during rollback.
+
 - Preserve OSC query and replay ordering when a color lookup synchronously observes more terminal output.
 
 - Restore raw mode, release the output iterator, and remove listeners after partial stdio setup failures.

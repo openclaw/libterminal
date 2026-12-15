@@ -10,6 +10,57 @@ import {
 import { TerminalMessageType, decodeTerminalFrame, encodeTerminalFrame } from "../src/protocol.js";
 
 describe("createGhosttyTerminal", () => {
+  it.each(["dispose", "startup"])(
+    "releases every renderer handle after a %s failure",
+    async (when) => {
+      const failure = new Error("input disposal failed");
+      const startup = new Error("fit failed");
+      const calls: string[] = [];
+      class Terminal extends TestGhosttyTerminal {
+        onData() {
+          return {
+            dispose() {
+              calls.push("input");
+              throw failure;
+            },
+          };
+        }
+        onResize() {
+          return {
+            dispose() {
+              calls.push("resize");
+            },
+          };
+        }
+        dispose() {
+          calls.push("terminal");
+        }
+      }
+      class FitAddon extends TestGhosttyFitAddon {
+        fit() {
+          if (when === "startup") {
+            throw startup;
+          }
+        }
+        dispose() {
+          calls.push("fit");
+        }
+      }
+      const created = createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+      });
+      if (when === "startup") {
+        await expect(created).rejects.toMatchObject({ cause: startup });
+      } else {
+        const controller = await created;
+        expect(() => controller.dispose()).toThrow(failure);
+        controller.dispose();
+      }
+      expect(calls).toEqual(["input", "resize", "fit", "terminal"]);
+    },
+  );
+
   it.each(["resize", "fit", "ready"])("rejects cancellation during %s startup", async (phase) => {
     const abort = new AbortController();
     const reason = new Error("cancelled during startup");

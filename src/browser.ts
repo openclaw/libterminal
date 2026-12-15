@@ -116,10 +116,14 @@ export async function createGhosttyTerminal(
     throwIfAborted(options.signal);
     return controller;
   } catch (cause) {
-    if (controller) {
-      controller.dispose();
-    } else {
-      terminal?.dispose();
+    try {
+      if (controller) {
+        controller.dispose();
+      } else {
+        terminal?.dispose();
+      }
+    } catch {
+      // Preserve the startup or cancellation error after attempting cleanup.
     }
     if (isAbortReason(options.signal, cause)) {
       throw cause;
@@ -237,10 +241,22 @@ class BrowserTerminalController implements GhosttyTerminalController {
       this.options.signal?.removeEventListener("abort", this.abortListener);
       this.abortListener = undefined;
     }
-    this.inputSubscription?.dispose();
-    this.resizeSubscription?.dispose();
-    this.fitAddon.dispose();
-    this.terminal.dispose();
+    let firstFailure: { error: unknown } | undefined;
+    for (const handle of [
+      this.inputSubscription,
+      this.resizeSubscription,
+      this.fitAddon,
+      this.terminal,
+    ]) {
+      try {
+        handle?.dispose();
+      } catch (error) {
+        firstFailure ??= { error };
+      }
+    }
+    if (firstFailure) {
+      throw firstFailure.error;
+    }
   }
 
   private assertOpen(): void {
