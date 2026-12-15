@@ -7,6 +7,7 @@ import {
   type TerminalFrameLimits,
   type TerminalMessageType as TerminalFrameMessageType,
 } from "./protocol.js";
+import { SocketListeners } from "./socket-listeners.js";
 import { safeClose } from "./websocket-close.js";
 
 export type TerminalHubWebSocket = {
@@ -75,10 +76,13 @@ export class TerminalHubClient {
       this.scheduleReconnect();
       return;
     }
-    this.detachSocket?.();
+    const previous = this.detachSocket;
+    const listeners = new SocketListeners((error) => this.reportError(error));
+    const detach = () => listeners.dispose();
+    const isCurrent = () => this.detachSocket === detach;
     this.socket = socket;
-    let retired = false;
-    const isCurrent = () => !retired;
+    this.detachSocket = detach;
+    previous?.();
     const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
@@ -91,22 +95,26 @@ export class TerminalHubClient {
           }
         });
     };
-    socket.binaryType = "arraybuffer";
-    const open = this.handleOpen(acceptsMessages);
-    const message = this.handleMessage(acceptsMessages, enqueueMessage);
-    const close = this.handleClose(isCurrent);
-    const error = this.handleError(isCurrent);
-    this.detachSocket = () => {
-      retired = true;
-      socket.removeEventListener("open", open);
-      socket.removeEventListener("message", message);
-      socket.removeEventListener("close", close);
-      socket.removeEventListener("error", error);
-    };
-    socket.addEventListener("open", open);
-    socket.addEventListener("message", message);
-    socket.addEventListener("error", error);
-    socket.addEventListener("close", close);
+    try {
+      if (!isCurrent()) {
+        return;
+      }
+      socket.binaryType = "arraybuffer";
+      listeners.add(socket, "open", this.handleOpen(acceptsMessages));
+      listeners.add(socket, "message", this.handleMessage(acceptsMessages, enqueueMessage));
+      listeners.add(socket, "error", this.handleError(isCurrent));
+      listeners.add(socket, "close", this.handleClose(isCurrent));
+    } catch (error) {
+      if (isCurrent()) {
+        this.socket = undefined;
+        this.detachSocket = undefined;
+      }
+      detach();
+      if (this.socket !== socket) {
+        safeClose(socket, 1011, "terminal hub setup failed", (cause) => this.reportError(cause));
+      }
+      throw error;
+    }
   }
 
   send(params: {
@@ -177,9 +185,10 @@ export class TerminalHubClient {
       if (!isCurrent()) {
         return;
       }
-      this.detachSocket?.();
+      const detach = this.detachSocket;
       this.detachSocket = undefined;
       this.socket = undefined;
+      detach?.();
       this.notify(() => this.options.onClose?.(event));
       this.scheduleReconnect();
     };

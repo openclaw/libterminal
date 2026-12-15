@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Retire a partially configured hub socket so failed listener registration cannot block reconnect or deliver stale events.
+
 - Roll back partial WebSocket bridge registrations and finish teardown when a host listener remover throws.
 
 - Keep the exported Ghostty asset paths immutable so Node and Worker consumers use the same routes and MIME types.

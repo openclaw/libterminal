@@ -558,6 +558,39 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["open", "message", "error", "close"] as const)(
+    "retires a socket when registering its %s listener fails",
+    (slot) => {
+      const original = new TestTerminalHubSocket();
+      const replacement = new TestTerminalHubSocket();
+      const failure = new Error("registration failed");
+      const add = original.addEventListener.bind(original);
+      original.addEventListener = (type, listener) => {
+        add(type, listener);
+        if (type === slot) {
+          throw failure;
+        }
+      };
+      const onOpen = vi.fn();
+      const factory = vi.fn().mockReturnValueOnce(original).mockReturnValueOnce(replacement);
+      const client = new TerminalHubClient({
+        url: "ws://example.test",
+        socketFactory: factory,
+        onOpen,
+      });
+      expect(() => client.connect()).toThrow(failure);
+      expect(original.listenerCount).toBe(0);
+      original.open();
+      expect(client.isOpen).toBe(false);
+      expect(original.sent).toEqual([]);
+      expect(onOpen).not.toHaveBeenCalled();
+      client.connect();
+      replacement.open();
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(replacement.sent).toHaveLength(1);
+      client.close();
+    },
+  );
   it.each(["close", "open", "error"])(
     "ignores a retired %s callback already queued by the socket",
     (event) => {
