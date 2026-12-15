@@ -149,6 +149,23 @@ describe("terminal protocol v2", () => {
     expect([...payload]).toEqual([65, 66]);
   });
 
+  it("decodes without running a producer's species hook", () => {
+    class ProducerView extends Uint8Array {}
+    const frame = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      payload: Uint8Array.of(65, 66),
+    });
+    const source = new ProducerView(frame);
+    const detach = vi.fn(() => {
+      structuredClone(source.buffer, { transfer: [source.buffer] });
+      throw new RangeError("species unavailable");
+    });
+    Object.defineProperty(source, "constructor", { get: detach });
+    const result = decodeTerminalFrame(source);
+    expect([...result.payload]).toEqual([65, 66]);
+    expect(detach).not.toHaveBeenCalled();
+  });
+
   it("reports unreadable DataViews through the protocol error code", () => {
     const data = new DataView(new ArrayBuffer(20));
     structuredClone(data.buffer, { transfer: [data.buffer] });

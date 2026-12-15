@@ -43,18 +43,22 @@ export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
   return new Uint8Array(byteWindow(view, viewByteLength(view)));
 }
 
-const resizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
-const growable =
-  typeof SharedArrayBuffer === "undefined"
-    ? undefined
-    : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable");
-
-function fixedBacking(buffer: ArrayBufferLike): boolean {
-  if (isArrayBuffer(buffer)) {
-    return !resizable?.get?.call(buffer);
+function hostBufferPrototype(): object | undefined {
+  try {
+    const factory: unknown = Reflect.get(globalThis, "Buffer");
+    if (typeof factory === "function") {
+      const prototype: unknown = Object.getOwnPropertyDescriptor(factory, "prototype")?.value;
+      if (prototype !== null && typeof prototype === "object") {
+        return prototype;
+      }
+    }
+  } catch {
+    // Browser sandboxes can restrict optional host globals.
   }
-  return typeof SharedArrayBuffer !== "undefined" && !growable?.get?.call(buffer);
+  return undefined;
 }
+
+const bufferPrototype = hostBufferPrototype();
 
 export function payloadView(
   source: ArrayBufferView,
@@ -63,33 +67,9 @@ export function payloadView(
   length: number,
 ): Uint8Array {
   const payload = bytes.subarray(start, start + length);
-  const prototype = Reflect.getPrototypeOf(source);
-  if (prototype === Uint8Array.prototype || typedName.get!.call(source) !== "Uint8Array") {
-    return payload;
-  }
-  if (fixedBacking(bytes.buffer)) {
-    try {
-      const result = Uint8Array.prototype.subarray.call(source, start, start + length);
-      if (
-        typedName.get!.call(result) === "Uint8Array" &&
-        typedFields.buffer.get!.call(result) === bytes.buffer &&
-        typedFields.byteOffset.get!.call(result) === bytes.byteOffset + start &&
-        byteCount(result) === length
-      ) {
-        return result;
-      }
-    } catch {
-      // A subclass can override its constructor or species. The wire bytes are sufficient.
-    }
-  }
-  try {
-    const BufferClass: unknown = Reflect.get(globalThis, "Buffer");
-    if (typeof BufferClass === "function" && BufferClass.prototype === prototype) {
-      // Buffer methods operate on Uint8Array storage. Keep the window we already validated.
-      Object.setPrototypeOf(payload, prototype);
-    }
-  } catch {
-    // An optional host Buffer binding can be unavailable in a sandbox.
+  if (bufferPrototype && Reflect.getPrototypeOf(source) === bufferPrototype) {
+    // Ordinary Buffer methods use Uint8Array storage. Preserve them on the fixed wire window.
+    Object.setPrototypeOf(payload, bufferPrototype);
   }
   return payload;
 }
