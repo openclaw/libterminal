@@ -153,8 +153,17 @@ export function bridgeWebSockets(
 
   const canForward = () => !stopped && pairIsOpen(left, right);
 
-  function onLeftMessage(event: WebSocketMessageEventLike): void {
-    const data = captureWebSocketMessageData(event.data);
+  function captureMessage(enqueue: (data: unknown) => void) {
+    return (event: WebSocketMessageEventLike): void => {
+      try {
+        enqueue(captureWebSocketMessageData(event.data));
+      } catch (error) {
+        fail(error);
+      }
+    };
+  }
+
+  const onLeftMessage = captureMessage((data) => {
     leftInputQueue = leftInputQueue
       .then(async () => {
         if (!canForward()) {
@@ -180,10 +189,9 @@ export function bridgeWebSockets(
         right.send(forwarded);
       })
       .catch(fail);
-  }
+  });
 
-  function onRightMessage(event: WebSocketMessageEventLike): void {
-    const data = captureWebSocketMessageData(event.data);
+  const onRightMessage = captureMessage((data) => {
     rightOutputQueue = rightOutputQueue
       .then(async () => {
         if (!canForward()) {
@@ -201,7 +209,7 @@ export function bridgeWebSockets(
         }
       })
       .catch(fail);
-  }
+  });
 
   function onLeftClose(event: WebSocketCloseEventLike): void {
     closePeer(event, right, sanitizeReason);

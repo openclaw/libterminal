@@ -14,6 +14,23 @@ function redactTestToken(reason: string): string {
 }
 
 describe("bridgeWebSockets", () => {
+  it.each(["left", "right"])(
+    "reports an unreadable %s message and closes the bridge",
+    async (side) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const onError = vi.fn();
+      const bridge = bridgeWebSockets(left, right, { onError });
+      const buffer = new ArrayBuffer(1);
+      structuredClone(buffer, { transfer: [buffer] });
+      (side === "left" ? left : right).receive(buffer);
+      await bridge.completed;
+      expect(onError).toHaveBeenCalledOnce();
+      expect(left.closed?.code).toBe(1011);
+      expect(right.closed?.code).toBe(1011);
+    },
+  );
+
   it("captures binary messages created in another realm", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

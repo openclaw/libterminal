@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Close the Worker bridge and report capture failures when a transport delivers a detached buffer.
+
 - Deliver WebSocket ArrayBuffers from other JavaScript realms as owned binary messages in the browser hub and Worker bridge.
 
 - Preserve default-color queries split across long OSC fields while bounding retained parser state.
