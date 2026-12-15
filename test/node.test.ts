@@ -435,6 +435,54 @@ describe("attachLocalStdio", () => {
     stdout.destroy();
   });
 
+  it.each(["columns", "resize", "onResize"] as const)(
+    "rechecks stdio interruption after reading %s",
+    async (field) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const failure = new Error(field);
+      const interrupt = () => stdin.emit("error", failure);
+      const resize = vi.fn(async () => {});
+      const notify = vi.fn();
+      const terminal = createFakeTerminalDuplex();
+      Object.defineProperty(stdout, "columns", {
+        get() {
+          if (field === "columns") {
+            interrupt();
+          }
+          return 80;
+        },
+      });
+      Object.defineProperty(terminal, "resize", {
+        get() {
+          if (field === "resize") {
+            interrupt();
+          }
+          return resize;
+        },
+      });
+      try {
+        await expect(
+          attachLocalStdio(terminal, {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            get onResize() {
+              if (field === "onResize") {
+                interrupt();
+              }
+              return notify;
+            },
+          }),
+        ).rejects.toBe(failure);
+        expect(resize).toHaveBeenCalledTimes(field === "onResize" ? 1 : 0);
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        stdin.destroy();
+        stdout.destroy();
+      }
+    },
+  );
+
   it("suppresses queued input and resize notifications after a stream fails", async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();

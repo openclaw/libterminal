@@ -369,7 +369,10 @@ export async function attachLocalStdio(
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
       if (acceptingInput && !interrupted.aborted) {
-        await terminal.write?.(bytes);
+        const write = terminal.write;
+        if (acceptingInput && !interrupted.aborted) {
+          await write?.call(terminal, bytes);
+        }
       }
     });
     void pendingInput.catch(rejectFailure);
@@ -379,9 +382,20 @@ export async function attachLocalStdio(
       return;
     }
     const size = terminalSize(stdout);
-    await terminal.resize?.(size);
+    if (interrupted.aborted) {
+      return;
+    }
+    const resizeTerminal = terminal.resize;
+    if (interrupted.aborted) {
+      return;
+    }
+    await resizeTerminal?.call(terminal, size);
+    if (interrupted.aborted) {
+      return;
+    }
+    const onResize = options?.onResize;
     if (!interrupted.aborted) {
-      options?.onResize?.(size);
+      onResize?.call(options, size);
     }
   };
   let pendingResize = Promise.resolve();
