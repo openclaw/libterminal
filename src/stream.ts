@@ -278,6 +278,8 @@ export class TerminalFanout {
   }
 }
 
+const maxTimerDelay = 2_147_483_647;
+
 export type BatchPublisherOptions = {
   maxBatchBytes?: number;
   flushIntervalMs?: number;
@@ -370,15 +372,33 @@ export class BatchPublisher {
       );
       return;
     }
-    if (!this.timer) {
-      this.timer = setTimeout(() => {
-        this.timer = undefined;
-        void runPublisherAction(
-          () => this.flush(),
-          (error) => this.reportFailure(error),
-        );
-      }, this.flushIntervalMs);
+    if (this.timer) {
+      return;
     }
+    const flush = () => {
+      this.timer = undefined;
+      void runPublisherAction(
+        () => this.flush(),
+        (error) => this.reportFailure(error),
+      );
+    };
+    const interval = this.flushIntervalMs;
+    if (interval <= maxTimerDelay) {
+      this.timer = setTimeout(flush, interval);
+      return;
+    }
+
+    // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
+    const started = performance.now();
+    const checkDeadline = () => {
+      const remaining = interval - (performance.now() - started);
+      if (remaining <= 0) {
+        flush();
+      } else {
+        this.timer = setTimeout(checkDeadline, Math.min(maxTimerDelay, Math.ceil(remaining)));
+      }
+    };
+    this.timer = setTimeout(checkDeadline, maxTimerDelay);
   }
 
   async flush(): Promise<void> {

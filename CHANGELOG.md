@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Honor batch flush intervals longer than the maximum native timer delay without sending buffered output early.
+
 - Preserve inherited status and status text when building Worker asset responses, and read caller headers once.
 
 - Report failures from overridden automatic batch flush and stop methods through `onError`, including synchronous throws.

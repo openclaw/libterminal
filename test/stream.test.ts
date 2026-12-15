@@ -374,6 +374,60 @@ describe("TerminalFanout", () => {
 });
 
 describe("BatchPublisher", () => {
+  it("waits for the configured interval across native timer boundaries", async () => {
+    vi.useFakeTimers();
+    const maxDelay = 2_147_483_647;
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2 * maxDelay + 3 });
+    try {
+      publisher.write(Uint8Array.of(1));
+      await vi.advanceTimersByTimeAsync(maxDelay);
+      expect(sink).not.toHaveBeenCalled();
+      publisher.write(Uint8Array.of(2));
+      await vi.advanceTimersByTimeAsync(maxDelay + 2);
+      expect(sink).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1, 2));
+    } finally {
+      await publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes on the first timer wake after a long deadline has passed", async () => {
+    vi.useFakeTimers();
+    const now = vi.spyOn(performance, "now").mockReturnValue(500);
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    try {
+      publisher.write(Uint8Array.of(3));
+      now.mockReturnValue(2_147_483_648 + 600);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(3));
+    } finally {
+      await publisher.stop();
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a rearmed long timer when the publisher stops", async () => {
+    vi.useFakeTimers();
+    const maxDelay = 2_147_483_647;
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: maxDelay + 100 });
+    try {
+      publisher.write(Uint8Array.of(1));
+      await vi.advanceTimersByTimeAsync(maxDelay);
+      expect(sink).not.toHaveBeenCalled();
+      await publisher.stop();
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("flushes at the number of owned bytes even when the producer shadows byteLength", async () => {
     const batches: Uint8Array[] = [];
     const publisher = new BatchPublisher(
