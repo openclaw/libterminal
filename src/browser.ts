@@ -69,29 +69,29 @@ const textEncoder = new TextEncoder();
 const runtimeCache = new Map<string | undefined, Promise<GhosttyRuntime>>();
 
 export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promise<GhosttyRuntime> {
-  if (options?.module) {
-    return loadRuntimeFromModule(options.module, options.wasmUrl);
-  }
-  let cacheKey = options?.wasmUrl;
-  if (cacheKey && typeof document !== "undefined") {
+  let wasmUrl = options?.wasmUrl;
+  if (wasmUrl && typeof document !== "undefined") {
     try {
-      cacheKey = new URL(cacheKey, document.baseURI).href;
+      wasmUrl = new URL(wasmUrl, document.baseURI).href;
     } catch (cause) {
       throw new LibterminalError("ghostty_unavailable", "failed to resolve Ghostty WASM URL", {
         cause,
       });
     }
   }
-  let runtime = runtimeCache.get(cacheKey);
+  if (options?.module) {
+    return loadRuntimeFromModule(options.module, wasmUrl);
+  }
+  let runtime = runtimeCache.get(wasmUrl);
   if (!runtime) {
-    runtime = import("ghostty-web").then((module) => loadRuntimeFromModule(module, cacheKey));
-    runtimeCache.set(cacheKey, runtime);
+    runtime = import("ghostty-web").then((module) => loadRuntimeFromModule(module, wasmUrl));
+    runtimeCache.set(wasmUrl, runtime);
   }
   try {
     return await runtime;
   } catch (cause) {
-    if (runtimeCache.get(cacheKey) === runtime) {
-      runtimeCache.delete(cacheKey);
+    if (runtimeCache.get(wasmUrl) === runtime) {
+      runtimeCache.delete(wasmUrl);
     }
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty browser runtime", {
       cause,

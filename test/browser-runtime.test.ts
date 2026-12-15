@@ -27,6 +27,20 @@ it("loads the URL used as the cache key even if the caller reuses the options ob
   expect(runtime.ghostty).toEqual({ url: "/first.wasm" });
 });
 
+it("passes the resolved document URL to an injected module", async () => {
+  const module = await import("ghostty-web");
+  const doc = { baseURI: "https://terminal.example/a/" };
+  vi.stubGlobal("document", doc);
+  try {
+    const loading = loadGhosttyRuntime({ module, wasmUrl: "terminal.wasm" });
+    doc.baseURI = "https://terminal.example/b/";
+    await loading;
+    expect(load).toHaveBeenCalledWith("https://terminal.example/a/terminal.wasm");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("retries a failed WASM URL and shares the successful retry", async () => {
   const options = { wasmUrl: "/retry.wasm" };
   load.mockRejectedValueOnce(new Error("unavailable"));
