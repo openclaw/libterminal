@@ -86,8 +86,9 @@ export function encodeTerminalFrame(
   if (sessionIdBytes.byteLength > maxSessionIdBytes) {
     throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
   }
-  if (!isTerminalMessageType(params.type)) {
-    throw invalidFrame(`terminal frame message type ${String(params.type)} is unsupported`);
+  const type = params.type;
+  if (!isTerminalMessageType(type)) {
+    throw invalidFrame(`terminal frame message type ${String(type)} is unsupported`);
   }
 
   const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
@@ -103,7 +104,7 @@ export function encodeTerminalFrame(
   offset += 2;
   view.setUint8(offset, TERMINAL_WS_VERSION);
   offset += 1;
-  view.setUint8(offset, params.type);
+  view.setUint8(offset, type);
   offset += 1;
   view.setUint32(offset, sessionIdBytes.length, true);
   offset += 4;
@@ -192,7 +193,7 @@ export function encodeSubscribePayload(params: {
   columns: number;
   rows: number;
 }): Uint8Array {
-  assertSubscribeSize({ columns: params.columns, rows: params.rows });
+  const { columns, rows } = assertSubscribeSize({ columns: params.columns, rows: params.rows });
   const flags = assertUint32(params.flags, "terminal subscribe flags");
   const snapshotMinIntervalMs = assertUint32(
     params.snapshotMinIntervalMs ?? 0,
@@ -207,8 +208,8 @@ export function encodeSubscribePayload(params: {
   view.setUint32(0, flags, true);
   view.setUint32(4, snapshotMinIntervalMs, true);
   view.setUint32(8, snapshotMaxIntervalMs, true);
-  view.setUint32(12, params.columns, true);
-  view.setUint32(16, params.rows, true);
+  view.setUint32(12, columns, true);
+  view.setUint32(16, rows, true);
   return payload;
 }
 
@@ -228,12 +229,12 @@ export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
   return decoded;
 }
 
-export function encodeResizePayload(size: TerminalSize): Uint8Array {
-  assertTerminalSize(size);
+export function encodeResizePayload({ columns, rows }: TerminalSize): Uint8Array {
+  assertTerminalSize({ columns, rows });
   const payload = new Uint8Array(8);
   const view = new DataView(payload.buffer);
-  view.setUint32(0, size.columns >>> 0, true);
-  view.setUint32(4, size.rows >>> 0, true);
+  view.setUint32(0, columns, true);
+  view.setUint32(4, rows, true);
   return payload;
 }
 

@@ -32,6 +32,36 @@ describe("terminal protocol v2", () => {
     }
   });
 
+  it("encodes the frame tag and dimensions that were validated", () => {
+    let tagReads = 0;
+    const frame = encodeTerminalFrame({
+      get type() {
+        return ++tagReads === 1 ? TerminalMessageType.Ping : TerminalMessageType.Pong;
+      },
+    });
+    expect(decodeTerminalFrame(frame).type).toBe(TerminalMessageType.Ping);
+    const size = { columns: 80, rows: 24 };
+    const subscribe = encodeSubscribePayload({
+      get columns() {
+        return size.columns;
+      },
+      rows: 24,
+      get flags() {
+        size.columns = 0;
+        return 1;
+      },
+    });
+    expect(decodeSubscribePayload(subscribe).columns).toBe(80);
+    let reads = 0;
+    const resize = encodeResizePayload({
+      get columns() {
+        return ++reads === 1 ? 80 : 0;
+      },
+      rows: 24,
+    });
+    expect(decodeResizePayload(resize)).toEqual({ columns: 80, rows: 24 });
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(
