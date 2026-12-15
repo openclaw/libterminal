@@ -56,8 +56,10 @@ export type TerminalSubscribe = {
 };
 
 // TypedArray.set copies the internal element count even if an instance shadows length.
-const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object;
-const elementCount = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const elementCount: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
+  Reflect.getPrototypeOf(Uint8Array.prototype)!,
+  "length",
+)!;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 // Session IDs are opaque values: a leading U+FEFF is data, not a byte-order marker.
@@ -95,7 +97,7 @@ export function encodeTerminalFrame(
   }
 
   const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
-  const payloadLength = elementCount.call(payload) as number;
+  const payloadLength = elementCount.get!.call(payload);
   const frameLength = headerLength + payloadLength;
   if (frameLength > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
