@@ -172,6 +172,9 @@ export async function collectTerminalOutput(
   output: AsyncIterable<Uint8Array>,
   limit = Number.POSITIVE_INFINITY,
 ): Promise<Uint8Array[]> {
+  if (limit <= 0) {
+    return [];
+  }
   const chunks: Uint8Array[] = [];
   for await (const chunk of output) {
     chunks.push(new Uint8Array(chunk));

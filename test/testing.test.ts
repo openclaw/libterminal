@@ -28,6 +28,14 @@ describe("testing helpers", () => {
     await terminal.close();
   });
 
+  it("leaves the source untouched for a zero output limit", async () => {
+    const terminal = createFakeTerminalDuplex();
+    terminal.emitOutput(terminalBytes("first"));
+    terminal.endOutput();
+    expect(await collectTerminalOutput(terminal.output, 0)).toEqual([]);
+    expect(terminalText(await collectTerminalOutput(terminal.output))).toBe("first");
+  });
+
   it("collects a stable snapshot when a source reuses a Buffer", async () => {
     const buffer = Buffer.from("one");
     async function* source() {
