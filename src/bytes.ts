@@ -43,25 +43,43 @@ export function copyViewBytes(view: ArrayBufferView): Uint8Array<ArrayBuffer> {
   return new Uint8Array(byteWindow(view, viewByteLength(view)));
 }
 
+const resizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
+const growable =
+  typeof SharedArrayBuffer === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable");
+
+function fixedBacking(buffer: ArrayBufferLike): boolean {
+  if (isArrayBuffer(buffer)) {
+    return !resizable?.get?.call(buffer);
+  }
+  return typeof SharedArrayBuffer !== "undefined" && !growable?.get?.call(buffer);
+}
+
 export function payloadView(
-  source: Uint8Array,
+  source: ArrayBufferView,
   bytes: Uint8Array,
   start: number,
   length: number,
 ): Uint8Array {
   if (
     Reflect.getPrototypeOf(source) !== Uint8Array.prototype &&
-    typedName.get!.call(source) === "Uint8Array"
+    typedName.get!.call(source) === "Uint8Array" &&
+    fixedBacking(bytes.buffer)
   ) {
-    // Keep a Buffer or subclass only when its species produced the validated byte window.
-    const result = Uint8Array.prototype.subarray.call(source, start, start + length);
-    if (
-      typedName.get!.call(result) === "Uint8Array" &&
-      typedFields.buffer.get!.call(result) === bytes.buffer &&
-      typedFields.byteOffset.get!.call(result) === bytes.byteOffset + start &&
-      byteCount(result) === length
-    ) {
-      return result;
+    try {
+      // Only keep a subclass when its species produced the validated, fixed byte window.
+      const result = Uint8Array.prototype.subarray.call(source, start, start + length);
+      if (
+        typedName.get!.call(result) === "Uint8Array" &&
+        typedFields.buffer.get!.call(result) === bytes.buffer &&
+        typedFields.byteOffset.get!.call(result) === bytes.byteOffset + start &&
+        byteCount(result) === length
+      ) {
+        return result;
+      }
+    } catch {
+      // A subclass can override its constructor or species. The wire bytes are sufficient.
     }
   }
   return bytes.subarray(start, start + length);

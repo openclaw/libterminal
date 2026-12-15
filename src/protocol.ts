@@ -125,10 +125,13 @@ export function encodeTerminalFrame(
   return frame;
 }
 
-export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimits): TerminalFrame {
+export function decodeTerminalFrame(
+  data: ArrayBufferView,
+  limits?: TerminalFrameLimits,
+): TerminalFrame {
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
   const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
-  const length = byteCount(data);
+  const length = viewByteLength(data);
   if (length > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
@@ -136,7 +139,7 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
     throw invalidFrame("terminal frame is shorter than its fixed header");
   }
 
-  const bytes = fixedByteView(data, length);
+  const bytes = byteWindow(data, length);
   const view = new DataView(bytes.buffer, bytes.byteOffset, length);
   let offset = 0;
   if (view.getUint16(offset, true) !== TERMINAL_WS_MAGIC) {
@@ -187,7 +190,7 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
 }
 
 export function tryDecodeTerminalFrame(
-  data: Uint8Array,
+  data: ArrayBufferView,
   limits?: TerminalFrameLimits,
 ): TerminalFrame | null {
   try {

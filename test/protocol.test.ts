@@ -93,6 +93,48 @@ describe("terminal protocol v2", () => {
     );
   });
 
+  it("checks the byte window of a wider frame view", () => {
+    const frame = encodeTerminalFrame({ type: TerminalMessageType.Ping });
+    const padded = new Uint8Array(frame.length * 2);
+    padded.set(frame);
+    expect(tryDecodeTerminalFrame(new Uint16Array(padded.buffer))).toBeNull();
+  });
+
+  it("keeps the wire payload fixed if a subclass creates length-tracking views", () => {
+    const Growable: new (n: number, options: { maxByteLength: number }) => SharedArrayBuffer =
+      SharedArrayBuffer;
+    const frame = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      payload: Uint8Array.of(1, 2),
+    });
+    const shared = new Growable(frame.length, { maxByteLength: frame.length + 4 });
+    class TrackingView extends Uint8Array {
+      constructor(buffer: SharedArrayBuffer, offset = 0) {
+        super(buffer, offset);
+      }
+    }
+    const source = new TrackingView(shared);
+    source.set(frame);
+    const decoded = decodeTerminalFrame(source);
+    if (!("grow" in shared) || typeof shared.grow !== "function") {
+      throw new Error("expected shared growth");
+    }
+    shared.grow(frame.length + 4);
+    expect([...decoded.payload]).toEqual([1, 2]);
+  });
+
+  it("decodes a Buffer even if its optional species is unreadable", () => {
+    const source = Buffer.from(
+      encodeTerminalFrame({ type: TerminalMessageType.Output, payload: Uint8Array.of(42) }),
+    );
+    Object.defineProperty(source, "constructor", {
+      get() {
+        throw new RangeError("unavailable");
+      },
+    });
+    expect([...decodeTerminalFrame(source).payload]).toEqual([42]);
+  });
+
   it("decodes the actual view and preserves payload aliasing", () => {
     const frame = encodeTerminalFrame({
       type: TerminalMessageType.Output,
