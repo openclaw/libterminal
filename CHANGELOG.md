@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve a non-leading UTF-8 byte-order mark written to a local PTY after a split malformed sequence.
+
 - Keep a non-leading byte-order mark after malformed UTF-8 when `terminalText` decodes split chunks.
 
 - Preserve split UTF-8 characters when `terminalText` reads resizable byte windows in a browser.

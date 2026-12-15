@@ -4,6 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
+import { createStreamingTextDecoder } from "./bytes.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
   assertTerminalSize,
@@ -98,7 +99,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   const output = new AsyncByteQueue(outputBufferBytes);
   const driver = options.driver ?? (await loadNodePtyDriver());
   throwIfAborted(options.signal);
-  const inputDecoder = new TextDecoder();
+  const decodeInput = createStreamingTextDecoder();
   const terminal = driver.spawn(options.command, options.args ?? [], {
     name: options.name ?? process.env.TERM ?? "xterm-256color",
     columns: size.columns,
@@ -112,7 +113,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       return;
     }
     inputClosed = true;
-    const decoded = inputDecoder.decode();
+    const decoded = decodeInput();
     if (decoded) {
       terminal.write(decoded);
     }
@@ -233,7 +234,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       if (inputClosed) {
         throw new LibterminalError("transport_closed", "PTY input is closed");
       }
-      const decoded = inputDecoder.decode(bytes, { stream: true });
+      const decoded = decodeInput(bytes);
       if (decoded) {
         terminal.write(decoded);
       }

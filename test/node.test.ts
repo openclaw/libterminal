@@ -127,6 +127,17 @@ describe("spawnLocalPty", () => {
     expect((await iterator.next()).done).toBe(true);
   });
 
+  it("writes a non-leading BOM following a split malformed UTF-8 sequence", async () => {
+    const driver = new FakePtyDriver();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await session.write?.(Uint8Array.of(0xe7));
+    await session.write?.(Uint8Array.of(0xef, 0xbb, 0xbf));
+    session.kill();
+    driver.emitExit(0, 0);
+    await session.exit;
+    expect(driver.writes.join("")).toBe("\uFFFD\uFEFF");
+  });
+
   it("observes an exit reported synchronously during registration", async () => {
     const dataDispose = vi.fn();
     const exitDispose = vi.fn();
