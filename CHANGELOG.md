@@ -4,6 +4,10 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Reject unpaired surrogates in session IDs before UTF-8 encoding can change their identity.
+
 ### Added
 
 - Add a manual hosted full-stream measurement workflow with validated raw JSON artifacts.

@@ -70,6 +70,10 @@ export function encodeTerminalFrame(
   limits?: TerminalFrameLimits,
 ): Uint8Array {
   const sessionId = params.sessionId ?? "";
+  // TextEncoder would silently collapse unpaired surrogates onto U+FFFD.
+  if (/[\uD800-\uDFFF]/u.test(sessionId)) {
+    throw invalidFrame("terminal frame session id contains an unpaired surrogate");
+  }
   const sessionIdBytes = textEncoder.encode(sessionId);
   const payload = params.payload ?? new Uint8Array();
   const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
