@@ -107,17 +107,20 @@ export function copyByteSuffix(bytes: Uint8Array, length: number, capacity: numb
   return copy;
 }
 
-export function isArrayBuffer(value: unknown): value is ArrayBuffer {
+export function arrayBufferByteLength(value: unknown): number | undefined {
   if (typeof value !== "object" || value === null || ArrayBuffer.isView(value)) {
-    return false;
+    return undefined;
   }
   try {
     // The intrinsic checks the internal slot across realms, including for empty buffers.
-    arrayBufferLength.get!.call(value);
-    return true;
+    return arrayBufferLength.get!.call(value);
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return arrayBufferByteLength(value) !== undefined;
 }
 
 export function getArrayBufferReader(value: unknown): (() => Promise<ArrayBuffer>) | undefined {

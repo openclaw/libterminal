@@ -1,4 +1,9 @@
-import { copyViewBytes, getArrayBufferReader, isArrayBuffer } from "./bytes.js";
+import {
+  arrayBufferByteLength,
+  copyViewBytes,
+  getArrayBufferReader,
+  isArrayBuffer,
+} from "./bytes.js";
 import { LibterminalError } from "./index.js";
 import { SocketListeners } from "./socket-listeners.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
@@ -238,11 +243,13 @@ export function bridgeWebSockets(
         if (!canForward()) {
           return;
         }
+        // A successful send can transfer the buffer and detach it before returning.
+        const binaryLength = arrayBufferByteLength(forwarded);
         left.send(forwarded);
         if (options.forwardRightOutputAcknowledgements) {
-          outstandingRightBytes += terminalMessageByteLength(forwarded);
+          outstandingRightBytes += binaryLength ?? terminalMessageByteLength(forwarded);
         } else if (options.acknowledgeRightOutputImmediately) {
-          sendOutputAcknowledgement(right, terminalMessageByteLength(forwarded));
+          sendOutputAcknowledgement(right, binaryLength ?? terminalMessageByteLength(forwarded));
         }
       })
       .catch(fail);

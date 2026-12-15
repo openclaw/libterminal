@@ -433,6 +433,39 @@ describe("bridgeWebSockets", () => {
     expect(right.closed).toEqual({ code: 1011, reason: "terminal bridge error" });
   });
 
+  it.each([false, true])(
+    "accounts for transferred output with immediate acknowledgements %s",
+    async (immediate) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      left.send = (value) => {
+        if (typeof value === "string") {
+          throw new Error("expected binary output");
+        }
+        left.sent.push(structuredClone(value, { transfer: [value] }));
+      };
+      const bridge = bridgeWebSockets(left, right, {
+        acknowledgeRightOutputImmediately: immediate,
+        forwardRightOutputAcknowledgements: !immediate,
+      });
+      try {
+        const buffer = Uint8Array.of(1, 2, 3).buffer;
+        right.receive({ arrayBuffer: async () => buffer });
+        await vi.waitFor(() => expect(left.sent).toEqual([Uint8Array.of(1, 2, 3).buffer]));
+        expect(buffer.byteLength).toBe(0);
+        if (!immediate) {
+          expect(bridge.rightOutputAcknowledgementBytes).toBe(3);
+          left.receive('{"type":"ack","bytes":3}');
+        }
+        await vi.waitFor(() => expect(right.sent).toEqual(['{"type":"ack","bytes":3}']));
+        expect(bridge.rightOutputAcknowledgementBytes).toBe(0);
+      } finally {
+        bridge.close();
+        await bridge.completed;
+      }
+    },
+  );
+
   it("tracks and forwards right-output acknowledgements", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

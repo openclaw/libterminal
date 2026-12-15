@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Count acknowledged output bytes before a WebSocket send can transfer the buffer.
+
 - Read blob-like WebSocket payload methods once and call them with their original receiver.
 
 - Release the fit addon and terminal when loading the addon or opening the renderer fails.
