@@ -551,12 +551,18 @@ describe("BatchPublisher", () => {
 
   it("waits for the accepted batch when abort removal reenters stop", async () => {
     const { signal } = new AbortController();
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    let startSink!: () => void;
+    let finishSink!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startSink = resolve;
+    });
+    const finish = new Promise<void>((resolve) => {
+      finishSink = resolve;
+    });
     const publisher = new BatchPublisher(
       async () => {
-        started.resolve();
-        await finish.promise;
+        startSink();
+        await finish;
       },
       { signal },
     );
@@ -573,13 +579,13 @@ describe("BatchPublisher", () => {
     publisher.write(bytes("accepted"));
     const stopping = publisher.stop();
     try {
-      await started.promise;
+      await started;
       await Promise.resolve();
       expect(nested).toBeDefined();
       expect(settled).toBe(false);
       expect(removal).toHaveBeenCalledOnce();
     } finally {
-      finish.resolve();
+      finishSink();
       await Promise.all([stopping, nested]);
     }
   });
@@ -662,14 +668,17 @@ describe("BatchPublisher", () => {
       const remove = vi.spyOn(signal, "removeEventListener").mockImplementationOnce(() => {
         throw new Error("removal failed");
       });
-      const accepted = Promise.withResolvers<void>();
-      const sink = vi.fn(() => accepted.promise);
+      let rejectSink!: (error: Error) => void;
+      const accepted = new Promise<void>((_, reject) => {
+        rejectSink = reject;
+      });
+      const sink = vi.fn(() => accepted);
       const publisher = new BatchPublisher(sink, { signal });
 
       publisher.write(bytes("first"));
       const flushed = publisher.flush();
       publisher.write(bytes("discard"));
-      accepted.reject(failure);
+      rejectSink(failure);
 
       await expect(flushed).rejects.toBe(failure);
       expect(vi.getTimerCount()).toBe(0);
