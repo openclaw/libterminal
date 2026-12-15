@@ -34,7 +34,9 @@ describe("Worker Ghostty assets", () => {
       expect(GHOSTTY_ASSET_PATHS.wasm).toBe(pathname);
       expect(changed).toBe(false);
     } finally {
-      if (changed) Reflect.set(GHOSTTY_ASSET_PATHS, "wasm", pathname);
+      if (changed) {
+        Reflect.set(GHOSTTY_ASSET_PATHS, "wasm", pathname);
+      }
     }
   });
 
