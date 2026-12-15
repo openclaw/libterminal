@@ -136,7 +136,6 @@ export class TerminalHubClient {
         return;
       }
       const bytes = terminalFrameBytes(event.data);
-      // Capture mutable bytes now and handle conversion failures while delivery is queued.
       void bytes.catch(noop);
       enqueueMessage(async () => {
         if (this.socket !== socket || this.closedByCaller) {
@@ -181,7 +180,6 @@ export class TerminalHubClient {
     }
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
-      // The application's need for a connection can change during the delay.
       if (this.shouldReconnect() && !this.closedByCaller) {
         this.connect();
       }
@@ -215,9 +213,7 @@ export class TerminalHubClient {
   private reportError(error?: unknown): void {
     try {
       this.options.onError?.(error);
-    } catch {
-      // Product error callbacks must not interrupt terminal transport cleanup.
-    }
+    } catch {}
   }
 }
 

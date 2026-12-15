@@ -72,9 +72,7 @@ export function bridgeWebSockets(
   const reportError = (error: unknown) => {
     try {
       options.onError?.(error);
-    } catch {
-      // Error reporting must not interrupt bridge teardown.
-    }
+    } catch {}
   };
   const sanitizeReason = (value: unknown) => {
     const source = typeof value === "string" ? value : "";
@@ -296,7 +294,6 @@ export function sendOutputAcknowledgement(socket: WebSocketLike, bytes: number):
   if (!Number.isSafeInteger(bytes) || bytes <= 0) {
     return;
   }
-  // Each emitted acknowledgement must fit the same limit enforced by the decoder.
   while (bytes > 0 && socket.readyState === WEB_SOCKET_OPEN) {
     const acknowledgedBytes = Math.min(bytes, MAX_OUTPUT_ACKNOWLEDGEMENT_BYTES);
     socket.send(JSON.stringify({ type: "ack", bytes: acknowledgedBytes }));
@@ -323,7 +320,6 @@ export async function normalizeWebSocketMessageData(data: unknown): Promise<WebS
 }
 
 function captureWebSocketMessageData(data: unknown): unknown {
-  // Transports may reuse mutable backing storage as soon as the listener returns.
   if (data instanceof ArrayBuffer) {
     return data.slice(0);
   }
