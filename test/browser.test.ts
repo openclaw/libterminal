@@ -550,6 +550,46 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it("reads the winning attachment abort reason once during the registration recheck", async () => {
+    const terminal = await createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtime: {
+        ghostty: {},
+        Terminal: TestGhosttyTerminal,
+        FitAddon: TestGhosttyFitAddon,
+      } as never,
+    });
+    const caller = new AbortController();
+    let checks = 0;
+    let reasons = 0;
+    Object.defineProperties(caller.signal, {
+      aborted: {
+        get() {
+          if (++checks === 1) {
+            return false;
+          }
+          caller.abort();
+          return true;
+        },
+      },
+      reason: {
+        get() {
+          if (++reasons > 1) {
+            throw new Error("abort reason already forwarded");
+          }
+          return "stopped";
+        },
+      },
+    });
+    try {
+      await terminal.attach(chunks("x"), caller.signal);
+      expect(reasons).toBe(1);
+      expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+    } finally {
+      terminal.dispose();
+    }
+  });
+
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,

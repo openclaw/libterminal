@@ -355,8 +355,13 @@ function combineAbortSignals(
     return { signal: first, dispose: () => undefined };
   }
   const controller = new AbortController();
-  const abortFirst = () => controller.abort(first.reason);
-  const abortSecond = () => controller.abort(second.reason);
+  const forward = (source: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
+  };
+  const abortFirst = () => forward(first);
+  const abortSecond = () => forward(second);
   const removals: (() => void)[] = [];
   const dispose = () => {
     let firstFailure: { error: unknown } | undefined;
