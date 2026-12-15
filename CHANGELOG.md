@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep the replay buffer’s byte limit fixed after validation, including for JavaScript callers.
+
 - Keep the published entrypoint list stable when shared among testing helpers.
 
 - Keep the exported terminal wire tags and subscription flags immutable across package consumers.

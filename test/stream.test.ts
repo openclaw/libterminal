@@ -4,6 +4,17 @@ import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stre
 import { terminalBytes as bytes, terminalText as text } from "../src/testing.js";
 
 describe("BoundedReplayBuffer", () => {
+  it("keeps its validated capacity for the lifetime of the buffer", () => {
+    const replay = new BoundedReplayBuffer(2);
+    replay.append(Uint8Array.of(1));
+    expect(Reflect.set(replay, "maxBytes", 10)).toBe(false);
+    expect(Reflect.defineProperty(replay, "maxBytes", { value: 0 })).toBe(false);
+    replay.append(Uint8Array.of(2, 3));
+    expect(replay.maxBytes).toBe(2);
+    expect(replay.byteLength).toBe(2);
+    expect(replay.snapshot()).toEqual([Uint8Array.of(2, 3)]);
+  });
+
   it("selects the retained suffix from the backing bytes", () => {
     const replay = new BoundedReplayBuffer(2);
     const chunk = Uint8Array.of(9, 1, 2, 3, 4).subarray(1);

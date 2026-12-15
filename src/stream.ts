@@ -79,6 +79,7 @@ export class BoundedReplayBuffer {
       throw new RangeError("maxBytes must be a non-negative safe integer");
     }
     this.maxBytes = maxBytes;
+    Object.defineProperty(this, "maxBytes", { writable: false, configurable: false });
   }
 
   get byteLength(): number {
