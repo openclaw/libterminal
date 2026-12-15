@@ -376,16 +376,44 @@ export class BatchPublisher {
       return;
     }
     const flush = () => {
-      this.timer = undefined;
       void runPublisherAction(
         () => this.flush(),
         (error) => this.reportFailure(error),
       );
     };
+    const interval = this.flushIntervalMs;
     const batch = this.chunks;
-    const arm = (callback: () => void, delay: number) => {
+    if (interval <= maxTimerDelay) {
+      let handle: ReturnType<typeof setTimeout> | undefined;
+      let fired = false;
+      handle = setTimeout(() => {
+        fired = true;
+        if (this.chunks !== batch || (handle !== undefined && this.timer !== handle)) {
+          return;
+        }
+        if (handle !== undefined) {
+          this.timer = undefined;
+        }
+        flush();
+      }, interval);
+      if (fired || this.chunks !== batch) {
+        clearTimeout(handle);
+        return;
+      }
+      // A nested write to this batch may have armed a later deadline.
+      const nested = this.timer;
+      this.timer = handle;
+      if (nested !== undefined && nested !== handle) {
+        clearTimeout(nested);
+      }
+      return;
+    }
+
+    // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
+    let started: number;
+    const arm = (delay: number) => {
       const previous = this.timer;
-      const next = setTimeout(callback, delay);
+      const next = setTimeout(checkDeadline, delay);
       if (this.chunks !== batch || this.timer !== previous) {
         clearTimeout(next);
         return false;
@@ -393,14 +421,6 @@ export class BatchPublisher {
       this.timer = next;
       return true;
     };
-    const interval = this.flushIntervalMs;
-    if (interval <= maxTimerDelay) {
-      arm(flush, interval);
-      return;
-    }
-
-    // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
-    let started: number;
     const checkDeadline = () => {
       try {
         const remaining = interval - (performance.now() - started);
@@ -409,9 +429,10 @@ export class BatchPublisher {
           return;
         }
         if (remaining <= 0) {
+          this.timer = undefined;
           flush();
         } else {
-          arm(checkDeadline, Math.min(maxTimerDelay, Math.ceil(remaining)));
+          arm(Math.min(maxTimerDelay, Math.ceil(remaining)));
         }
       } catch (error) {
         if (this.chunks === batch) {
@@ -421,7 +442,7 @@ export class BatchPublisher {
       }
     };
     // Give a reentrant stop or flush a handle it can cancel during the first clock read.
-    if (!arm(checkDeadline, maxTimerDelay)) {
+    if (!arm(maxTimerDelay)) {
       return;
     }
     try {
