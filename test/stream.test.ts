@@ -490,6 +490,23 @@ describe("BatchPublisher", () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it("keeps cancellation observed while rechecking the signal", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    vi.spyOn(signal, "aborted", "get")
+      .mockReturnValueOnce(false)
+      .mockImplementationOnce(() => {
+        controller.abort();
+        return false;
+      });
+    const sink = vi.fn(async () => {});
+    const publisher = new BatchPublisher(sink, { signal });
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+  });
+
   it("removes a partially installed abort listener and retains the setup error", () => {
     const { signal } = new AbortController();
     const add = signal.addEventListener.bind(signal);

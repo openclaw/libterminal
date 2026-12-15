@@ -317,7 +317,9 @@ export class BatchPublisher {
     const abort = () => void this.stop().catch((error: unknown) => this.reportFailure(error));
     try {
       signal.addEventListener("abort", abort, { once: true });
-      this.stopped ||= signal.aborted;
+      if (!this.stopped && signal.aborted) {
+        this.stopped = true;
+      }
     } catch (error) {
       try {
         signal.removeEventListener("abort", abort);
