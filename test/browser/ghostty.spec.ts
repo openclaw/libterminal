@@ -13,6 +13,76 @@ declare global {
   }
 }
 
+test("resolves a relative WASM URL against the document base at call time", async ({ page }) => {
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.search === "?base-test") {
+      fetched.push(url.pathname);
+    }
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
+  const distinct = await page.evaluate(async () => {
+    const moduleUrl = "/dist/browser.js";
+    const { loadGhosttyRuntime } = (await import(
+      moduleUrl
+    )) as typeof import("../../src/browser.js");
+    const base = document.createElement("base");
+    base.href = "/";
+    document.head.prepend(base);
+    try {
+      const wasmUrl = "vendor/ghostty-vt.wasm?base-test";
+      const first = loadGhosttyRuntime({ wasmUrl });
+      base.href = "/worker/";
+      const second = loadGhosttyRuntime({ wasmUrl });
+      const [a, b] = await Promise.all([first, second]);
+      return a !== b;
+    } finally {
+      base.remove();
+    }
+  });
+  expect(distinct).toBe(true);
+  expect(fetched.toSorted()).toEqual(["/vendor/ghostty-vt.wasm", "/worker/vendor/ghostty-vt.wasm"]);
+});
+
+test("detaches a caller signal after browser attachment setup fails", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
+  const result = await page.evaluate(async () => {
+    const caller = new AbortController();
+    const target: EventTarget = caller.signal;
+    const add = target.addEventListener.bind(target);
+    const failure = new Error("listener installed");
+    target.addEventListener = (...args) => {
+      add(...args);
+      throw failure;
+    };
+    let reasonReads = 0;
+    Object.defineProperty(caller.signal, "reason", {
+      get() {
+        reasonReads++;
+        return failure;
+      },
+    });
+    try {
+      await window.smokeTerminal.attach(
+        {
+          [Symbol.asyncIterator]() {
+            throw new Error("unexpected iterator acquisition");
+          },
+        },
+        caller.signal,
+      );
+    } catch (error) {
+      caller.abort();
+      return { original: error === failure, reasonReads };
+    }
+    throw new Error("expected attachment setup failure");
+  });
+  expect(result).toEqual({ original: true, reasonReads: 0 });
+});
+
 for (const assets of ["node", "worker"]) {
   test(`${assets} assets dispose a terminal cancelled during startup`, async ({ page }) => {
     await page.goto(`/?assets=${assets}`);

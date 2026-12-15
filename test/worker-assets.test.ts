@@ -24,6 +24,22 @@ describe("Worker Ghostty assets", () => {
     },
   );
 
+  it("keeps the WASM route stable across Node and Worker consumers", async () => {
+    const pathname = nodeAssetPaths.wasm;
+    const changed = Reflect.set(GHOSTTY_ASSET_PATHS, "wasm", "/vendor/other.wasm");
+    try {
+      const asset = await readGhosttyAsset(pathname);
+      expect(asset?.contentType).toBe("application/wasm");
+      expect(Array.from(asset!.body.subarray(0, 4))).toEqual([0, 97, 115, 109]);
+      expect(GHOSTTY_ASSET_PATHS.wasm).toBe(pathname);
+      expect(changed).toBe(false);
+    } finally {
+      if (changed) {
+        Reflect.set(GHOSTTY_ASSET_PATHS, "wasm", pathname);
+      }
+    }
+  });
+
   it("keeps decoded asset bytes isolated from caller mutation", () => {
     const asset = readGhosttyWorkerAsset(GHOSTTY_ASSET_PATHS.wasm);
     expect(asset).not.toBeNull();

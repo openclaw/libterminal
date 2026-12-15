@@ -1,4 +1,4 @@
-import { hasArrayBuffer } from "./bytes.js";
+import { copyViewBytes, getArrayBufferReader, isArrayBuffer } from "./bytes.js";
 import {
   TerminalMessageType,
   encodeTerminalFrame,
@@ -7,6 +7,7 @@ import {
   type TerminalFrameLimits,
   type TerminalMessageType as TerminalFrameMessageType,
 } from "./protocol.js";
+import { SocketListeners } from "./socket-listeners.js";
 import { safeClose } from "./websocket-close.js";
 
 export type TerminalHubWebSocket = {
@@ -45,12 +46,16 @@ export type TerminalHubClientOptions = {
 const textEncoder = new TextEncoder();
 const WEB_SOCKET_CLOSING = 2;
 const WEB_SOCKET_OPEN = 1;
+const MAX_SETUP_REQUESTS_PER_TURN = 64;
 
 export class TerminalHubClient {
   private readonly options: TerminalHubClientOptions;
   private socket: TerminalHubWebSocket | undefined;
+  private detachSocket?: () => void;
+  private setupRequests?: Array<() => void>;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByCaller = false;
+  private latestClose?: symbol;
 
   constructor(options: TerminalHubClientOptions) {
     this.options = options;
@@ -61,7 +66,42 @@ export class TerminalHubClient {
   }
 
   connect(): void {
-    this.closedByCaller = false;
+    const latestClose = this.latestClose;
+    if (this.setupRequests) {
+      this.setupRequests.push(() => this.connectSocket(latestClose));
+      return;
+    }
+    const requests: Array<() => void> = [];
+    this.setupRequests = requests;
+    try {
+      this.connectSocket(latestClose);
+    } finally {
+      this.drainSetupRequests(requests);
+    }
+  }
+
+  private drainSetupRequests(requests: Array<() => void>): void {
+    let count = 0;
+    for (const request of requests) {
+      this.notify(request);
+      if (++count === MAX_SETUP_REQUESTS_PER_TURN) {
+        break;
+      }
+    }
+    if (count === requests.length) {
+      this.setupRequests = undefined;
+      return;
+    }
+    // Keep the same FIFO across turns so a synchronous retry loop yields to host I/O.
+    requests.splice(0, count);
+    setTimeout(() => this.drainSetupRequests(requests), 0);
+  }
+
+  private connectSocket(latestClose: symbol | undefined): void {
+    // A deferred operation can run after a newer close has suppressed incoming events.
+    if (this.latestClose === latestClose) {
+      this.closedByCaller = false;
+    }
     if (this.socket && this.socket.readyState < WEB_SOCKET_CLOSING) {
       return;
     }
@@ -74,19 +114,48 @@ export class TerminalHubClient {
       this.scheduleReconnect();
       return;
     }
+    const previous = this.detachSocket;
+    const listeners = new SocketListeners((error) => this.reportError(error));
+    const detach = () => listeners.dispose();
+    const isCurrent = () => this.detachSocket === detach;
     this.socket = socket;
+    this.detachSocket = detach;
+    const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
       messageQueue = messageQueue
         .catch(noop)
         .then(task)
-        .catch((error: unknown) => this.reportError(error));
+        .catch((error: unknown) => {
+          if (acceptsMessages()) {
+            this.reportError(error);
+          }
+        });
     };
-    socket.binaryType = "arraybuffer";
-    socket.addEventListener("open", this.handleOpen(socket));
-    socket.addEventListener("message", this.handleMessage(socket, enqueueMessage));
-    socket.addEventListener("close", this.handleClose(socket));
-    socket.addEventListener("error", this.handleError(socket));
+    try {
+      try {
+        listeners.add(socket, "close", this.handleClose(isCurrent));
+      } finally {
+        previous?.();
+      }
+      if (!isCurrent()) {
+        return;
+      }
+      socket.binaryType = "arraybuffer";
+      listeners.add(socket, "open", this.handleOpen(acceptsMessages));
+      listeners.add(socket, "message", this.handleMessage(acceptsMessages, enqueueMessage));
+      listeners.add(socket, "error", this.handleError(isCurrent));
+    } catch (error) {
+      if (isCurrent()) {
+        this.socket = undefined;
+        this.detachSocket = undefined;
+      }
+      detach();
+      if (this.socket !== socket) {
+        safeClose(socket, 1011, "terminal hub setup failed", (cause) => this.reportError(cause));
+      }
+      throw error;
+    }
   }
 
   send(params: {
@@ -108,6 +177,17 @@ export class TerminalHubClient {
   }
 
   close(code = 1000, reason = "terminal hub closed"): void {
+    this.latestClose = Symbol();
+    if (this.setupRequests) {
+      this.closedByCaller = true;
+      this.clearReconnectTimer();
+      this.setupRequests.push(() => this.closeSocket(code, reason));
+      return;
+    }
+    this.closeSocket(code, reason);
+  }
+
+  private closeSocket(code: number, reason: string): void {
     this.closedByCaller = true;
     this.clearReconnectTimer();
     const socket = this.socket;
@@ -117,32 +197,39 @@ export class TerminalHubClient {
     safeClose(socket, code, reason, (error) => this.reportError(error));
   }
 
-  private handleOpen(socket: TerminalHubWebSocket): () => void {
+  private handleOpen(acceptsMessages: () => boolean): () => void {
     return () => {
-      if (this.socket !== socket || this.closedByCaller) {
+      if (!acceptsMessages()) {
         return;
       }
       this.send({ type: TerminalMessageType.Hello });
-      this.notify(() => this.options.onOpen?.());
+      if (acceptsMessages()) {
+        this.notify(() => {
+          const onOpen = this.options.onOpen;
+          if (onOpen != null && acceptsMessages() && this.isOpen && acceptsMessages()) {
+            Reflect.apply(onOpen, this.options, []);
+          }
+        });
+      }
     };
   }
 
   private handleMessage(
-    socket: TerminalHubWebSocket,
+    acceptsMessages: () => boolean,
     enqueueMessage: (task: () => Promise<void>) => void,
   ): (event: { data: unknown }) => void {
     return (event) => {
-      if (this.socket !== socket || this.closedByCaller) {
+      if (!acceptsMessages()) {
         return;
       }
       const bytes = terminalFrameBytes(event.data);
       void bytes.catch(noop);
       enqueueMessage(async () => {
-        if (this.socket !== socket || this.closedByCaller) {
+        if (!acceptsMessages()) {
           return;
         }
         const frame = tryDecodeTerminalFrame(await bytes, this.options.frameLimits);
-        if (frame && this.socket === socket && !this.closedByCaller) {
+        if (frame && acceptsMessages()) {
           this.notify(() => this.options.onFrame?.(frame));
         }
       });
@@ -150,21 +237,24 @@ export class TerminalHubClient {
   }
 
   private handleClose(
-    socket: TerminalHubWebSocket,
+    isCurrent: () => boolean,
   ): (event: { code?: number; reason?: string }) => void {
     return (event) => {
-      if (this.socket !== socket) {
+      if (!isCurrent()) {
         return;
       }
+      const detach = this.detachSocket;
+      this.detachSocket = undefined;
       this.socket = undefined;
+      detach?.();
       this.notify(() => this.options.onClose?.(event));
       this.scheduleReconnect();
     };
   }
 
-  private handleError(socket: TerminalHubWebSocket): () => void {
+  private handleError(isCurrent: () => boolean): () => void {
     return () => {
-      if (this.socket === socket) {
+      if (isCurrent()) {
         this.reportError();
       }
     };
@@ -222,14 +312,15 @@ function defaultTerminalHubSocketFactory(url: string): TerminalHubWebSocket {
 }
 
 async function terminalFrameBytes(data: unknown): Promise<Uint8Array> {
-  if (data instanceof ArrayBuffer) {
+  if (isArrayBuffer(data)) {
     return new Uint8Array(new Uint8Array(data));
   }
   if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    return copyViewBytes(data);
   }
-  if (hasArrayBuffer(data)) {
-    return new Uint8Array(new Uint8Array(await data.arrayBuffer()));
+  const read = getArrayBufferReader(data);
+  if (read) {
+    return new Uint8Array(new Uint8Array(await read()));
   }
   return textEncoder.encode(String(data));
 }

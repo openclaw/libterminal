@@ -4,6 +4,140 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Report failures from overridden automatic batch flush and stop methods through `onError`, including synchronous throws.
+
+- Schedule later batch writes after a timer-triggered flush override rejects or defers delivery.
+
+- Preserve a non-leading UTF-8 byte-order mark written to a local PTY after a split malformed sequence.
+
+- Keep a non-leading byte-order mark after malformed UTF-8 when `terminalText` decodes split chunks.
+
+- Preserve split UTF-8 characters when `terminalText` reads resizable byte windows in a browser.
+
+- Decode session IDs and JSON payloads from resizable byte buffers in browsers. Decoded terminal payloads retain their original backing buffer.
+
+- Release both browser controller attachment listeners after failed registration or teardown. Preserve the registration error on setup failure and the first removal error during teardown. Honor cancellation that occurs while either listener is being installed, reading the winning reason once.
+
+- Release partially installed abort listeners when attaching terminal streams or local stdio fails. Return an acquired source iterator without delaying the original setup error. Detached iterator cleanup after setup failure or stdio cancellation observes rejections even if the promise overrides its catch method.
+
+- Flush accepted publisher writes when abort listener removal fails, and let a later stop retry removal. Reentrant stops wait for the same pending writes. A sink rejection still clears buffered writes and retains its original error if listener removal also fails.
+
+- Keep batch publisher cancellation attached to the signal checked during construction. Honor abort during listener installation and release partially installed listeners on failure.
+
+- Close an open WebSocket peer before releasing its listeners when the other socket is already closed at startup, even if rechecking that socket throws.
+
+- Preserve caller and error close metadata when releasing the last bridge listener would close a socket. Attempt both sockets even if one readiness getter throws.
+
+- Retire the WebSocket bridge before forwarding a peer close so a reentrant close is delivered once and completion settles if peer inspection throws.
+
+- Honor close and reconnect requests made while resolving the hub URL or acquiring its socket. Drain reentrant requests in call order and yield between large batches so a synchronous retry loop can recover.
+
+- Skip the hub open callback when sending Hello closes or replaces the connection.
+
+- Preserve fit addon identity and its original disposer when a browser runtime declares who owns the addon after loading.
+
+- Count acknowledged output bytes before a WebSocket send can transfer the buffer.
+
+- Read blob-like WebSocket payload methods once and call them with their original receiver.
+
+- Release the fit addon and terminal when loading the addon or opening the renderer fails.
+
+- Remove the renderer abort listener from its original signal and release renderer handles even if listener removal fails.
+
+- Settle pending WebSocket control checks on close so an unresolved verifier cannot keep queued input or bridge completion waiting.
+
+- Ignore retained PTY data and abort listeners after setup fails, so a later abort cannot kill the child twice.
+
+- Check fanout subscriber admission after reading replay options so a failed or reentrant subscription cannot leave an unreachable queue.
+
+- Settle PTY exit and release both driver subscriptions when abort-listener removal throws or the child exits during abort registration.
+
+- Keep the replay buffer’s byte limit fixed after validation, including for JavaScript callers.
+
+- Keep the published entrypoint list stable when shared among testing helpers.
+
+- Keep the exported terminal wire tags and subscription flags immutable across package consumers.
+
+- Recheck stdio interruption after host property reads and before invoking terminal write or resize callbacks.
+
+- Preserve hub close events when a socket is retired during listener setup.
+
+- Ignore message capture outcomes from a retired WebSocket bridge.
+
+- Suppress queued stdin writes and resize notifications after a stdio attachment observes a stream error.
+
+- Retire a partially configured hub socket so failed listener registration cannot block reconnect or deliver stale events.
+
+- Roll back partial WebSocket bridge registrations and finish teardown when a host listener remover throws.
+
+- Keep the exported Ghostty asset paths immutable so Node and Worker consumers use the same routes and MIME types.
+
+- Keep shared stdin in raw mode and flowing until its last terminal attachment ends, including when stream hooks attach a replacement or throw during cleanup. Cancellation during attachment setup closes the terminal once. An output iterator that fails to open leaves idle stdin ready for its next consumer.
+
+- Restore stdin flow even when a terminal rejects raw mode restoration.
+
+- Read the initial renderer size once when opening a Ghostty terminal.
+
+- Reject PTY resize requests after the process exits, including exits observed while reading the proposed dimensions.
+
+- Pass the validated dimensions to PTY and renderer operations when a caller changes its size object or supplies getters.
+
+- Reject non-finite delays, overflowing clock advances and positive delays below the current clock resolution.
+
+- Decode iterated terminal text before the producer can reuse a chunk, preserving UTF-8 characters across chunk boundaries.
+
+- Capture the actual byte window of typed arrays and DataViews in browser and Worker WebSocket adapters, including foreign-realm inputs.
+
+- Decode frames and fixed-size control payloads from their actual byte ranges, including offset views and buffers with custom properties.
+
+- Omit empty PTY notifications from the output iterator so they cannot accumulate outside its byte limit. The output callback still receives each notification.
+
+- Preserve pending output reads and buffered chunks when byte capture fails.
+
+- Use the actual byte view for replay tails, subscriber capacity and batch flush thresholds, including typed arrays with custom properties.
+
+- Ignore renderer input and resize callbacks already in dispatch when a terminal is disposed.
+
+- Keep the default Ghostty runtime distinct from explicit WASM URLs and resolve relative browser URLs against the document base when the request starts.
+
+- Frame and copy the same payload extent even when the typed array shadows its length or a shared buffer grows concurrently. Reject lengths that do not fit the wire field.
+
+- Encode the validated frame tag and terminal dimensions even when caller-supplied getters change their values.
+
+- Reject session IDs whose code-unit count already exceeds the configured byte limit before allocating their UTF-8 encoding.
+
+- Ignore delayed frame conversions and queued socket callbacks from retired hub connections when a transport object is reused.
+
+- Detach hub event listeners from sockets after peer closure or connection replacement.
+
+- Release the remaining browser renderer handles when a disposer throws and preserve startup failures during rollback.
+
+- Preserve OSC query and replay ordering when a color lookup synchronously observes more terminal output.
+
+- Restore raw mode, release the output iterator, and remove listeners after partial stdio setup failures.
+
+- Stop pulling terminal output and starting stdout writes as soon as a stdio attachment is interrupted.
+
+- Keep the manual test clock monotonic when a timer callback advances it recursively.
+
+- Bound cancellation and failure handlers during long-running terminal stream and stdio attachments.
+
+- Close the Worker bridge and report capture failures when a transport delivers a detached buffer.
+
+- Deliver WebSocket ArrayBuffers from other JavaScript realms as owned binary messages in the browser hub and Worker bridge.
+
+- Preserve default-color queries split across long OSC fields while bounding retained parser state.
+
+- Release a batch publisher's abort listener when its sink fails.
+
+- Observe PTY exit and release subscriptions when an injected driver reports exit during registration.
+
+- Leave terminal output untouched when collecting at most zero chunks.
+
+- Reject unpaired surrogates in session IDs before UTF-8 encoding can change their identity.
+
 ### Added
 
 - Add a manual hosted full-stream measurement workflow with validated raw JSON artifacts.

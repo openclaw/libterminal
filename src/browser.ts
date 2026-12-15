@@ -2,13 +2,15 @@ import type {
   FitAddon as GhosttyFitAddon,
   Ghostty,
   IDisposable,
+  ITerminalAddon,
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
 import { attachTerminalStream } from "./stream.js";
 
 export { attachTerminalStream } from "./stream.js";
-import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
+import { LibterminalError, type TerminalSize } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export {
   createTerminalDefaultColorQueryResponder,
@@ -43,6 +45,8 @@ export type GhosttyTerminalStatus =
 export type CreateGhosttyTerminalOptions = {
   parent: HTMLElement;
   runtime?: GhosttyRuntime;
+  /** Owner of the original fit addon after loadAddon returns successfully. */
+  fitAddonOwner?: "controller" | "terminal";
   runtimeOptions?: GhosttyRuntimeOptions;
   terminalOptions?: Omit<ITerminalOptions, "disableStdin" | "ghostty">;
   size?: TerminalSize;
@@ -66,24 +70,33 @@ export type GhosttyTerminalController = {
 };
 
 const textEncoder = new TextEncoder();
-const runtimeCache = new Map<string, Promise<GhosttyRuntime>>();
+const runtimeCache = new Map<string | undefined, Promise<GhosttyRuntime>>();
 
 export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promise<GhosttyRuntime> {
-  if (options?.module) {
-    return loadRuntimeFromModule(options.module, options.wasmUrl);
+  let wasmUrl = options?.wasmUrl;
+  if (wasmUrl && typeof document !== "undefined") {
+    try {
+      wasmUrl = new URL(wasmUrl, document.baseURI).href;
+    } catch (cause) {
+      throw new LibterminalError("ghostty_unavailable", "failed to resolve Ghostty WASM URL", {
+        cause,
+      });
+    }
   }
-  const cacheKey = options?.wasmUrl ?? "<default>";
-  let runtime = runtimeCache.get(cacheKey);
+  if (options?.module) {
+    return loadRuntimeFromModule(options.module, wasmUrl);
+  }
+  let runtime = runtimeCache.get(wasmUrl);
   if (!runtime) {
-    runtime = import("ghostty-web").then((module) =>
-      loadRuntimeFromModule(module, options?.wasmUrl),
-    );
-    runtimeCache.set(cacheKey, runtime);
+    runtime = import("ghostty-web").then((module) => loadRuntimeFromModule(module, wasmUrl));
+    runtimeCache.set(wasmUrl, runtime);
   }
   try {
     return await runtime;
   } catch (cause) {
-    runtimeCache.delete(cacheKey);
+    if (runtimeCache.get(wasmUrl) === runtime) {
+      runtimeCache.delete(wasmUrl);
+    }
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty browser runtime", {
       cause,
     });
@@ -107,19 +120,23 @@ export async function createGhosttyTerminal(
       ghostty: runtime.ghostty,
     });
     const fitAddon = new runtime.FitAddon();
-    terminal.loadAddon(fitAddon);
-    terminal.open(options.parent);
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
+    controller.loadFitAddon(options.fitAddonOwner);
+    terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
     options.onStatus?.({ state: "ready" });
     throwIfAborted(options.signal);
     return controller;
   } catch (cause) {
-    if (controller) {
-      controller.dispose();
-    } else {
-      terminal?.dispose();
+    try {
+      if (controller) {
+        controller.dispose();
+      } else {
+        terminal?.dispose();
+      }
+    } catch {
+      // Preserve the startup or cancellation error after attempting cleanup.
     }
     if (isAbortReason(options.signal, cause)) {
       throw cause;
@@ -137,10 +154,12 @@ export async function createGhosttyTerminal(
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
+  private readonly addon: ITerminalAddon;
+  private ownsFitAddon = true;
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
-  private abortListener?: () => void;
+  private abortSubscription?: IDisposable;
   private disposed = false;
   private currentReadOnly: boolean;
   private readonly disposeController = new AbortController();
@@ -153,8 +172,23 @@ class BrowserTerminalController implements GhosttyTerminalController {
   ) {
     this.terminal = terminal;
     this.fitAddon = fitAddon;
+    let released = false;
+    this.addon = {
+      activate: (target) => fitAddon.activate(target),
+      dispose: () => {
+        if (!released) {
+          released = true;
+          fitAddon.dispose();
+        }
+      },
+    };
     this.currentReadOnly = readOnly;
     this.options = options;
+  }
+
+  loadFitAddon(owner: CreateGhosttyTerminalOptions["fitAddonOwner"]): void {
+    this.terminal.loadAddon(owner === undefined ? this.addon : this.fitAddon);
+    this.ownsFitAddon = owner !== "terminal";
   }
 
   get readOnly(): boolean {
@@ -163,15 +197,35 @@ class BrowserTerminalController implements GhosttyTerminalController {
 
   start(): void {
     this.inputSubscription = this.terminal.onData((data) => {
-      if (!this.currentReadOnly) {
-        this.options.onData?.(textEncoder.encode(data));
+      if (this.disposed || this.currentReadOnly) {
+        return;
+      }
+      const onData = this.options.onData;
+      if (onData && !this.disposed && !this.currentReadOnly) {
+        Reflect.apply(onData, this.options, [textEncoder.encode(data)]);
       }
     });
-    this.resizeSubscription = this.terminal.onResize(({ cols, rows }) => {
-      this.options.onResize?.({ columns: cols, rows });
+    this.resizeSubscription = this.terminal.onResize((event) => {
+      if (this.disposed) {
+        return;
+      }
+      // A host event or options accessor can dispose the terminal during dispatch.
+      const columns = event.cols;
+      if (this.disposed) {
+        return;
+      }
+      const rows = event.rows;
+      if (this.disposed) {
+        return;
+      }
+      const onResize = this.options.onResize;
+      if (onResize && !this.disposed) {
+        Reflect.apply(onResize, this.options, [{ columns, rows }]);
+      }
     });
-    if (this.options.size) {
-      this.resize(this.options.size);
+    const size = this.options.size;
+    if (size) {
+      this.resize(size);
     } else if (this.options.autoFit !== false) {
       this.fitAddon.fit();
     }
@@ -180,10 +234,11 @@ class BrowserTerminalController implements GhosttyTerminalController {
     }
     const signal = this.options.signal;
     if (signal) {
-      this.abortListener = () => this.dispose();
-      signal.addEventListener("abort", this.abortListener, { once: true });
+      const abort = () => this.dispose();
+      this.abortSubscription = { dispose: () => signal.removeEventListener("abort", abort) };
+      signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) {
-        this.abortListener();
+        abort();
       }
     }
   }
@@ -195,8 +250,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
 
   resize(size: TerminalSize): void {
     this.assertOpen();
-    assertTerminalSize(size);
-    this.terminal.resize(size.columns, size.rows);
+    const { columns, rows } = checkedTerminalSize(size);
+    this.assertOpen();
+    this.terminal.resize(columns, rows);
   }
 
   fit(): void {
@@ -233,14 +289,25 @@ class BrowserTerminalController implements GhosttyTerminalController {
     }
     this.disposed = true;
     this.disposeController.abort("terminal disposed");
-    if (this.abortListener) {
-      this.options.signal?.removeEventListener("abort", this.abortListener);
-      this.abortListener = undefined;
+    const abortSubscription = this.abortSubscription;
+    this.abortSubscription = undefined;
+    let firstFailure: { error: unknown } | undefined;
+    for (const handle of [
+      abortSubscription,
+      this.inputSubscription,
+      this.resizeSubscription,
+      this.ownsFitAddon ? this.addon : undefined,
+      this.terminal,
+    ]) {
+      try {
+        handle?.dispose();
+      } catch (error) {
+        firstFailure ??= { error };
+      }
     }
-    this.inputSubscription?.dispose();
-    this.resizeSubscription?.dispose();
-    this.fitAddon.dispose();
-    this.terminal.dispose();
+    if (firstFailure) {
+      throw firstFailure.error;
+    }
   }
 
   private assertOpen(): void {
@@ -288,21 +355,55 @@ function combineAbortSignals(
     return { signal: first, dispose: () => undefined };
   }
   const controller = new AbortController();
-  const abortFirst = () => controller.abort(first.reason);
-  const abortSecond = () => controller.abort(second.reason);
-  if (first.aborted) {
-    abortFirst();
-  } else if (second.aborted) {
-    abortSecond();
-  } else {
-    first.addEventListener("abort", abortFirst, { once: true });
-    second.addEventListener("abort", abortSecond, { once: true });
-  }
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      first.removeEventListener("abort", abortFirst);
-      second.removeEventListener("abort", abortSecond);
-    },
+  const forward = (source: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
   };
+  const abortFirst = () => forward(first);
+  const abortSecond = () => forward(second);
+  const removals: (() => void)[] = [];
+  const dispose = () => {
+    let firstFailure: { error: unknown } | undefined;
+    for (const remove of removals) {
+      try {
+        remove();
+      } catch (error) {
+        firstFailure ??= { error };
+      }
+    }
+    if (firstFailure) {
+      throw firstFailure.error;
+    }
+  };
+  const forwardCurrentAbort = () => {
+    if (first.aborted) {
+      abortFirst();
+    } else if (second.aborted) {
+      abortSecond();
+    }
+  };
+  forwardCurrentAbort();
+  if (!controller.signal.aborted) {
+    try {
+      for (const [signal, listener] of [
+        [first, abortFirst],
+        [second, abortSecond],
+      ] as const) {
+        removals.push(() => signal.removeEventListener("abort", listener));
+        signal.addEventListener("abort", listener, { once: true });
+      }
+      if (!controller.signal.aborted) {
+        forwardCurrentAbort();
+      }
+    } catch (error) {
+      try {
+        dispose();
+      } catch {
+        // Preserve the error from listener installation.
+      }
+      throw error;
+    }
+  }
+  return { signal: controller.signal, dispose };
 }

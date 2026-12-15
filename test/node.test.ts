@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import fs from "node:fs/promises";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -11,7 +11,7 @@ import {
   type DisposableLike,
   type PtyDriver,
 } from "../src/node.js";
-import { collectTerminalOutput, terminalText } from "../src/testing.js";
+import { collectTerminalOutput, createFakeTerminalDuplex, terminalText } from "../src/testing.js";
 
 describe("spawnLocalPty", () => {
   it("preserves an explicit null abort reason before spawning", async () => {
@@ -71,6 +71,36 @@ describe("spawnLocalPty", () => {
     expect(output).toContain("PTY_INPUT:hello €");
   }, 10_000);
 
+  it("spawns and resizes with the dimensions read at validation", async () => {
+    const driver = new FakePtyDriver();
+    const size = { columns: 80, rows: 24 };
+    let initial = 0;
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      size,
+      get driver(): PtyDriver {
+        size.columns = 0;
+        return {
+          spawn(_command, _args, options) {
+            initial = options.columns;
+            return driver.spawn();
+          },
+        };
+      },
+    });
+    let reads = 0;
+    await session.resize?.({
+      get columns() {
+        return ++reads === 1 ? 100 : 0;
+      },
+      rows: 25,
+    });
+    expect(initial).toBe(80);
+    expect(driver.sizes).toEqual([{ columns: 100, rows: 25 }]);
+    driver.emitExit(0, 0);
+  });
+
   it("adapts an injected PTY driver into a terminal duplex", async () => {
     const fake = new FakePtyDriver();
     const outputs: string[] = [];
@@ -95,6 +125,228 @@ describe("spawnLocalPty", () => {
     expect(fake.sizes).toEqual([{ columns: 100, rows: 30 }]);
     expect(fake.kills).toEqual(["SIGTERM"]);
     expect((await iterator.next()).done).toBe(true);
+  });
+
+  it("writes a non-leading BOM following a split malformed UTF-8 sequence", async () => {
+    const driver = new FakePtyDriver();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await session.write?.(Uint8Array.of(0xe7));
+    await session.write?.(Uint8Array.of(0xef, 0xbb, 0xbf));
+    session.kill();
+    driver.emitExit(0, 0);
+    await session.exit;
+    expect(driver.writes.join("")).toBe("\uFFFD\uFEFF");
+  });
+
+  it("observes an exit reported synchronously during registration", async () => {
+    const dataDispose = vi.fn();
+    const exitDispose = vi.fn();
+    const terminal = new FakePtyDriver().spawn();
+    const driver: PtyDriver = {
+      spawn: () => ({
+        ...terminal,
+        onData: () => ({ dispose: dataDispose }),
+        onExit: (listener) => {
+          listener({ exitCode: 7 });
+          return { dispose: exitDispose };
+        },
+      }),
+    };
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await expect(session.exit).resolves.toEqual({ code: 7, signal: null });
+    expect(await collectTerminalOutput(session.output)).toEqual([]);
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
+  it("ignores data emitted after exit in the same turn", async () => {
+    const driver = new FakePtyDriver();
+    const onOutput = vi.fn();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver, onOutput });
+    driver.emitExit(0, 0);
+    driver.emitData("late");
+    expect(onOutput).not.toHaveBeenCalled();
+    expect(await collectTerminalOutput(session.output)).toEqual([]);
+    await session.exit;
+  });
+
+  it("releases both PTY subscriptions if data disposal fails", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const failure = new Error("data disposal failed");
+    const exitDispose = vi.fn();
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      driver: {
+        spawn: () => ({
+          ...pty,
+          onData: () => ({
+            dispose: () => {
+              throw failure;
+            },
+          }),
+          onExit: (listener) => {
+            pty.onExit(listener);
+            return { dispose: exitDispose };
+          },
+        }),
+      },
+    });
+    driver.emitExit(0, 0);
+    await expect(session.exit).rejects.toBe(failure);
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
+  it("settles PTY exit and releases both subscriptions when abort removal fails", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const signal = new AbortController().signal;
+    const failure = new Error("abort removal failed");
+    const remove = vi.spyOn(signal, "removeEventListener").mockImplementation(() => {
+      throw failure;
+    });
+    const dataDispose = vi.fn();
+    const exitDispose = vi.fn();
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      signal,
+      driver: {
+        spawn: () => ({
+          ...pty,
+          onData: () => ({ dispose: dataDispose }),
+          onExit: (listener) => {
+            pty.onExit(listener);
+            return { dispose: exitDispose };
+          },
+        }),
+      },
+    });
+    driver.emitExit(7, 0);
+    driver.emitExit(0, 0);
+    await expect(session.exit).rejects.toBe(failure);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
+  it("releases an abort listener installed after a synchronous exit", async () => {
+    const driver = new FakePtyDriver();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      driver.emitExit(7, 0);
+      add(...args);
+    });
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", signal, driver });
+    await expect(session.exit).resolves.toEqual({ code: 7, signal: 0 });
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    controller.abort();
+    expect(driver.kills).toEqual([]);
+  });
+
+  it("ignores retained callbacks after registration rolls back", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    const failure = new Error("abort registration failed");
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      throw failure;
+    });
+    vi.spyOn(signal, "removeEventListener").mockImplementation(() => {
+      throw new Error("abort removal failed");
+    });
+    const onOutput = vi.fn();
+    await expect(
+      spawnLocalPty({
+        command: "sh",
+        cwd: "/workspace",
+        signal,
+        onOutput,
+        driver: {
+          spawn: () => ({
+            ...pty,
+            onData: (cb) => {
+              pty.onData(cb);
+              return { dispose() {} };
+            },
+          }),
+        },
+      }),
+    ).rejects.toBe(failure);
+
+    controller.abort();
+    driver.emitData("late");
+    expect(driver.kills).toEqual([undefined]);
+    expect(onOutput).not.toHaveBeenCalled();
+  });
+
+  it("releases the child when exit registration fails", async () => {
+    const fake = new FakePtyDriver();
+    const dataDispose = vi.fn();
+    const failure = new Error("exit registration failed");
+    await expect(
+      spawnLocalPty({
+        command: "sh",
+        cwd: "/workspace",
+        driver: {
+          spawn: () => ({
+            ...fake.spawn(),
+            onData: () => ({ dispose: dataDispose }),
+            onExit: () => {
+              throw failure;
+            },
+          }),
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(fake.kills).toEqual([undefined]);
+  });
+
+  it("keeps empty PTY notifications out of the byte queue", async () => {
+    const fake = new FakePtyDriver();
+    let callbacks = 0;
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      driver: fake,
+      outputBufferBytes: 1,
+      onOutput: () => {
+        callbacks++;
+      },
+    });
+    for (let i = 0; i < 64; i++) {
+      fake.emitData("");
+    }
+    fake.emitData("x");
+    fake.emitExit(0, 0);
+    expect(await collectTerminalOutput(session.output)).toEqual([Uint8Array.of(120)]);
+    expect(callbacks).toBe(65);
+  });
+
+  it("rejects resize after exit, including an exit during dimension capture", async () => {
+    const driver = new FakePtyDriver();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver });
+    await expect(
+      session.resize?.({
+        get columns() {
+          driver.emitExit(0, 0);
+          return 80;
+        },
+        rows: 24,
+      }),
+    ).rejects.toMatchObject({ code: "transport_closed" });
+    await session.exit;
+    await expect(session.resize?.({ columns: 80, rows: 24 })).rejects.toMatchObject({
+      code: "transport_closed",
+    });
+    expect(driver.sizes).toEqual([]);
   });
 
   it("bounds queued PTY output and preserves split UTF-8 input", async () => {
@@ -155,6 +407,59 @@ describe("spawnLocalPty", () => {
 });
 
 describe("attachLocalStdio", () => {
+  it("releases the interruption waiter if external abort registration fails", async ({
+    onTestFinished,
+  }) => {
+    const signal = new AbortController().signal;
+    const interrupted = new AbortController().signal;
+    const any = vi.spyOn(AbortSignal, "any").mockReturnValueOnce(interrupted);
+    onTestFinished(() => any.mockRestore());
+    const cause = new Error("abort registration failed");
+    signal.addEventListener = () => {
+      throw cause;
+    };
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    await expect(
+      attachLocalStdio(createFakeTerminalDuplex(), {
+        signal,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+      }),
+    ).rejects.toBe(cause);
+    expect(any).toHaveBeenCalledOnce();
+    expect(getEventListeners(interrupted, "abort")).toHaveLength(0);
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdout.listenerCount("resize")).toBe(0);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6])(
+    "starts no stdout write after abort at microtask %i",
+    async (delay) => {
+      const controller = new AbortController();
+      const stdout = new PassThrough();
+      const writes: boolean[] = [];
+      stdout.on("data", () => writes.push(controller.signal.aborted));
+      const next = vi.fn(async () => {
+        let tick = Promise.resolve();
+        for (let i = 1; i < delay; i++) {
+          tick = tick.then(() => {});
+        }
+        void tick.then(() => controller.abort());
+        return { done: false as const, value: Uint8Array.of(1) };
+      });
+      await attachLocalStdio(
+        { output: { [Symbol.asyncIterator]: () => ({ next }) }, close: async () => {} },
+        {
+          stdin: new PassThrough() as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          signal: controller.signal,
+        },
+      );
+      expect(writes).not.toContain(true);
+    },
+  );
+
   it.each(["iterator return", "initial resize", "queued resize"])(
     "awaits %s cleanup after a non-abort failure",
     async (phase) => {
@@ -253,6 +558,121 @@ describe("attachLocalStdio", () => {
     expect(stdout.listenerCount("error")).toBe(0);
     stdin.destroy();
     stdout.destroy();
+  });
+
+  it("invokes captured stdio methods with their original receivers", async () => {
+    const terminal = createFakeTerminalDuplex();
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const receivers: unknown[] = [];
+    terminal.resize = Object.assign(
+      async function (this: unknown) {
+        receivers.push(this);
+        stdin.emit("data", Buffer.of(1));
+        terminal.endOutput();
+      },
+      { bind: 0, call: 0 },
+    );
+    terminal.write = Object.assign(
+      async function (this: unknown) {
+        receivers.push(this);
+      },
+      { bind: 0, call: 0 },
+    );
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      onResize: Object.assign(
+        function (this: unknown) {
+          receivers.push(this);
+        },
+        { bind: 0, call: 0 },
+      ),
+    };
+    try {
+      await attachLocalStdio(terminal, options);
+      expect(receivers).toHaveLength(3);
+      expect(receivers[0]).toBe(terminal);
+      expect(receivers[1]).toBe(terminal);
+      expect(receivers[2]).toBe(options);
+    } finally {
+      stdin.destroy();
+      stdout.destroy();
+    }
+  });
+
+  it.each(["columns", "resize", "onResize"] as const)(
+    "rechecks stdio interruption after reading %s",
+    async (field) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const failure = new Error(field);
+      const interrupt = () => stdin.emit("error", failure);
+      const resize = vi.fn(async () => {});
+      const notify = vi.fn();
+      const terminal = createFakeTerminalDuplex();
+      Object.defineProperty(stdout, "columns", {
+        get() {
+          if (field === "columns") {
+            interrupt();
+          }
+          return 80;
+        },
+      });
+      Object.defineProperty(terminal, "resize", {
+        get() {
+          if (field === "resize") {
+            interrupt();
+          }
+          return resize;
+        },
+      });
+      try {
+        await expect(
+          attachLocalStdio(terminal, {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            get onResize() {
+              if (field === "onResize") {
+                interrupt();
+              }
+              return notify;
+            },
+          }),
+        ).rejects.toBe(failure);
+        expect(resize).toHaveBeenCalledTimes(field === "onResize" ? 1 : 0);
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        stdin.destroy();
+        stdout.destroy();
+      }
+    },
+  );
+
+  it("suppresses queued input and resize notifications after a stream fails", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const terminal = createFakeTerminalDuplex();
+    const failure = new Error("stdin failed during resize");
+    const onResize = vi.fn();
+    terminal.resize = async () => {
+      stdin.emit("data", Buffer.from("pending"));
+      stdin.emit("error", failure);
+    };
+    try {
+      await expect(
+        attachLocalStdio(terminal, {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          onResize,
+        }),
+      ).rejects.toBe(failure);
+      expect(terminal.writes).toEqual([]);
+      expect(onResize).not.toHaveBeenCalled();
+    } finally {
+      stdin.destroy();
+      stdout.destroy();
+    }
   });
 
   it("honors abort while draining a resize after output has ended", async () => {
@@ -619,8 +1039,13 @@ describe("attachLocalStdio", () => {
 
   it("suppresses iterator cleanup failures after an abort", async () => {
     const controller = new AbortController();
-    const returned = vi.fn(async () => {
-      throw new Error("iterator cleanup failed");
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected promise method access");
+    });
+    const returned = vi.fn(() => {
+      const result = Promise.reject(new Error("iterator cleanup failed"));
+      Reflect.defineProperty(result, "catch", { get: readCatch });
+      return result;
     });
     const output = {
       [Symbol.asyncIterator]: () => ({
@@ -638,6 +1063,7 @@ describe("attachLocalStdio", () => {
     await expect(attached).resolves.toBeUndefined();
     await Promise.resolve();
     expect(returned).toHaveBeenCalledOnce();
+    expect(readCatch).not.toHaveBeenCalled();
   });
 
   it("closes the output iterator when stdout fails", async () => {
@@ -899,6 +1325,416 @@ describe("attachLocalStdio", () => {
     ).rejects.toThrow("return failed");
     expect(rawModes).toEqual([true, false]);
     expect(removed).toEqual(["stdin:data", "stdin:error", "stdout:resize"]);
+  });
+
+  it.each([0, 1])("keeps shared stdin active when attachment %i finishes first", async (first) => {
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(raw: boolean) {
+        this.isRaw = raw;
+      },
+    });
+    stdin.pause();
+    const terminals = [createFakeTerminalDuplex(), createFakeTerminalDuplex()] as const;
+    const attachments = terminals.map((terminal) =>
+      attachLocalStdio(terminal, {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      }),
+    );
+    stdin.write(Buffer.from([1]));
+    await setImmediate();
+    const [finished, survivor] = first === 0 ? ([0, 1] as const) : ([1, 0] as const);
+    terminals[finished].endOutput();
+    await attachments[finished];
+    expect(stdin.isRaw).toBe(true);
+    expect(stdin.readableFlowing).toBe(true);
+    stdin.write(Buffer.from([2]));
+    await setImmediate();
+    expect(terminals[finished].writes).toEqual([Uint8Array.of(1)]);
+    expect(terminals[survivor].writes).toEqual([Uint8Array.of(1), Uint8Array.of(2)]);
+    terminals[survivor].endOutput();
+    await attachments[survivor];
+    expect(stdin.isRaw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("error")).toBe(0);
+  });
+
+  it.each(["raw", "raw throws", "pause"])(
+    "preserves a new attachment started by %s cleanup",
+    async (step) => {
+      const first = createFakeTerminalDuplex();
+      const next = createFakeTerminalDuplex();
+      const rawError = new Error("raw");
+      let onRestore: (() => void) | undefined;
+      let attached: Promise<void> | undefined;
+      const stdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        isRaw: false,
+        setRawMode(raw: boolean) {
+          const replacing = !raw && onRestore && step.startsWith("raw");
+          if (replacing) {
+            onRestore?.();
+          }
+          this.isRaw = raw;
+          if (replacing && step === "raw throws") {
+            throw rawError;
+          }
+        },
+      });
+      stdin.pause();
+      const options = {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      };
+      const previous = attachLocalStdio(first, options);
+      onRestore = () => {
+        onRestore = undefined;
+        attached = attachLocalStdio(next, options);
+      };
+      if (step === "pause") {
+        stdin.once("pause", onRestore);
+      }
+      first.endOutput();
+      if (step === "raw throws") {
+        await expect(previous).rejects.toBe(rawError);
+      } else {
+        await previous;
+      }
+      expect(attached).toBeDefined();
+      expect(stdin.isRaw).toBe(true);
+      expect(stdin.readableFlowing).toBe(true);
+      next.endOutput();
+      await attached;
+      expect(stdin.isRaw).toBe(false);
+      expect(stdin.readableFlowing).toBe(false);
+    },
+  );
+
+  it("captures the original mode once when a getter attaches another terminal", async () => {
+    const stdin = new PassThrough();
+    const first = createFakeTerminalDuplex();
+    const nested = createFakeTerminalDuplex();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    let raw = false;
+    let attached: Promise<void> | undefined;
+    let attachNested = true;
+    Object.defineProperties(stdin, {
+      isTTY: { value: true },
+      isRaw: {
+        get() {
+          const before = raw;
+          if (attachNested) {
+            attachNested = false;
+            attached = attachLocalStdio(nested, options);
+          }
+          return before;
+        },
+      },
+      setRawMode: {
+        value: (value: boolean) => {
+          raw = value;
+        },
+      },
+    });
+    stdin.pause();
+    const previous = attachLocalStdio(first, options);
+    first.endOutput();
+    await previous;
+    expect(attached).toBeDefined();
+    expect(raw).toBe(true);
+    expect(stdin.readableFlowing).toBe(true);
+    nested.endOutput();
+    await attached;
+    expect(raw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+  });
+
+  it("removes abort listeners after reading the initial stream state fails", async () => {
+    const signal = new AbortController().signal;
+    const stdin = new PassThrough();
+    const failure = new Error("unavailable flow state");
+    Object.defineProperty(stdin, "readableFlowing", {
+      get() {
+        throw failure;
+      },
+    });
+    await expect(
+      attachLocalStdio(createFakeTerminalDuplex(), {
+        signal,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      }),
+    ).rejects.toBe(failure);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  });
+
+  it("preserves idle stdin after obtaining the terminal output iterator fails", async () => {
+    const stdin = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    const failure = new Error("output unavailable");
+    await expect(
+      attachLocalStdio(
+        {
+          output: {
+            [Symbol.asyncIterator]() {
+              throw failure;
+            },
+          },
+          close: async () => {},
+        },
+        options,
+      ),
+    ).rejects.toBe(failure);
+    expect(stdin.readableFlowing).toBeNull();
+    const terminal = createFakeTerminalDuplex();
+    const attached = attachLocalStdio(terminal, options);
+    stdin.write(Buffer.from([7]));
+    await setImmediate();
+    expect(terminal.writes).toEqual([Uint8Array.of(7)]);
+    terminal.endOutput();
+    await attached;
+  });
+
+  it("leaves an iterator alone when stdin capture fails", async () => {
+    const stdin = new PassThrough();
+    const error = new Error("unavailable flow state");
+    Object.defineProperty(stdin, "readableFlowing", {
+      get() {
+        throw error;
+      },
+    });
+    let unblock!: () => void;
+    const returned = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+      return { done: true as const, value: undefined };
+    });
+    const signal = new AbortController().signal;
+    let rejection: unknown;
+    const attached = attachLocalStdio(
+      {
+        output: { [Symbol.asyncIterator]: () => ({ next: vi.fn(), return: returned }) },
+        close: async () => {},
+      },
+      { stdin: stdin as unknown as NodeJS.ReadStream, signal },
+    ).catch((reason: unknown) => {
+      rejection = reason;
+    });
+    try {
+      await setImmediate();
+      expect(rejection).toBe(error);
+      expect(returned).not.toHaveBeenCalled();
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    } finally {
+      unblock?.();
+      await attached;
+    }
+  });
+
+  it("closes an aborted attachment before inspecting its deferred output", async () => {
+    const controller = new AbortController();
+    const stdin = new PassThrough();
+    const close = vi.fn(async () => {});
+    const nested = {
+      get output(): AsyncIterable<Uint8Array> {
+        throw new Error("disposed");
+      },
+      close,
+    };
+    const first = createFakeTerminalDuplex();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    let attached: Promise<void> | undefined;
+    Object.defineProperty(stdin, "isTTY", {
+      get() {
+        if (!attached) {
+          attached = attachLocalStdio(nested, { ...options, signal: controller.signal });
+          controller.abort();
+        }
+        return false;
+      },
+    });
+    const older = attachLocalStdio(first, options);
+    first.endOutput();
+    await older;
+    await attached;
+    expect(close.mock.calls).toHaveLength(1);
+  });
+
+  it("closes exactly once when cancellation runs during listener registration", async () => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const add = signal.addEventListener.bind(signal);
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      if (getEventListeners(signal, "abort").length === 2) {
+        controller.abort();
+      }
+    });
+    const close = vi.fn(async () => {});
+    await attachLocalStdio(
+      { ...createFakeTerminalDuplex(), close },
+      {
+        stdin: new PassThrough() as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+        signal,
+      },
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases shared stdin and other listeners after a removal hook throws", async () => {
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(value: boolean) {
+        this.isRaw = value;
+      },
+    });
+    stdin.pause();
+    const stdout = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+    };
+    const first = createFakeTerminalDuplex(),
+      second = createFakeTerminalDuplex();
+    const older = attachLocalStdio(first, options),
+      newer = attachLocalStdio(second, options);
+    const error = new Error("remove");
+    stdin.once("removeListener", () => {
+      throw error;
+    });
+    first.endOutput();
+    await expect(older).rejects.toBe(error);
+    expect(stdin.listenerCount("error")).toBe(1);
+    expect(stdout.listenerCount("resize")).toBe(1);
+    expect(stdin.isRaw).toBe(true);
+    second.endOutput();
+    await newer;
+    expect(stdin.isRaw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+    expect(stdin.listenerCount("error")).toBe(0);
+    expect(stdout.listenerCount("resize")).toBe(0);
+  });
+
+  it("keeps a replacement pipe flowing when pause starts its attachment", async () => {
+    const stdin = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    const first = createFakeTerminalDuplex(),
+      second = createFakeTerminalDuplex();
+    const older = attachLocalStdio(first, options);
+    let newer: Promise<void> | undefined;
+    stdin.once("pause", () => {
+      newer = attachLocalStdio(second, options);
+    });
+    first.endOutput();
+    await older;
+    expect(newer).toBeDefined();
+    stdin.write(Buffer.from([7]));
+    await setImmediate();
+    expect(second.writes).toEqual([Uint8Array.of(7)]);
+    second.endOutput();
+    await newer;
+    expect(stdin.readableFlowing).toBe(false);
+  });
+
+  it.each([false, true])(
+    "pauses input after raw mode restoration fails (pause throws: %s)",
+    async (pauseThrows) => {
+      const rawError = new Error("could not restore raw mode");
+      const stdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        isRaw: false,
+        setRawMode(raw: boolean) {
+          if (!raw) {
+            throw rawError;
+          }
+          this.isRaw = raw;
+        },
+      });
+      stdin.pause();
+      const pause = vi.spyOn(stdin, "pause");
+      if (pauseThrows) {
+        pause.mockImplementation(() => {
+          throw new Error("could not pause");
+        });
+      }
+      await expect(
+        attachLocalStdio(
+          { output: (async function* () {})(), close: async () => {} },
+          {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+          },
+        ),
+      ).rejects.toBe(rawError);
+      expect(pause).toHaveBeenCalledOnce();
+      if (!pauseThrows) {
+        expect(stdin.readableFlowing).toBe(false);
+      }
+    },
+  );
+
+  it.each(["raw mode", "resume", "listener"])("rolls back failed %s setup", async (step) => {
+    const signal = new AbortController().signal;
+    const failure = new Error("setup failed");
+    const rawModes: boolean[] = [];
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(raw: boolean) {
+        this.isRaw = raw;
+        rawModes.push(raw);
+        if (step === "raw mode" && raw) {
+          throw failure;
+        }
+      },
+    });
+    const stdout = new PassThrough();
+    if (step === "resume") {
+      vi.spyOn(stdin, "resume").mockImplementation(() => {
+        throw failure;
+      });
+    } else if (step === "listener") {
+      stdout.on("newListener", () => {
+        throw failure;
+      });
+    }
+    const returned = vi.fn(async () => ({ done: true as const, value: undefined }));
+    await expect(
+      attachLocalStdio(
+        {
+          output: { [Symbol.asyncIterator]: () => ({ next: vi.fn(), return: returned }) },
+          close: async () => {},
+        },
+        {
+          signal,
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+        },
+      ),
+    ).rejects.toBe(failure);
+    expect(rawModes).toEqual([true, false]);
+    expect(returned).toHaveBeenCalledOnce();
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("error")).toBe(0);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
   });
 
   it("restores stdio when the initial resize fails", async () => {

@@ -1,9 +1,58 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stream.js";
-import { terminalBytes as bytes, terminalText as text } from "../src/testing.js";
+import {
+  collectTerminalOutput,
+  terminalBytes as bytes,
+  terminalText as text,
+} from "../src/testing.js";
 
 describe("BoundedReplayBuffer", () => {
+  it("keeps its validated capacity for the lifetime of the buffer", () => {
+    const replay = new BoundedReplayBuffer(2);
+    replay.append(Uint8Array.of(1));
+    expect(Reflect.set(replay, "maxBytes", 10)).toBe(false);
+    expect(Reflect.defineProperty(replay, "maxBytes", { value: 0 })).toBe(false);
+    replay.append(Uint8Array.of(2, 3));
+    expect(replay.maxBytes).toBe(2);
+    expect(replay.byteLength).toBe(2);
+    expect(replay.snapshot()).toEqual([Uint8Array.of(2, 3)]);
+  });
+
+  it("selects the retained suffix from the backing bytes", () => {
+    const replay = new BoundedReplayBuffer(2);
+    const chunk = Uint8Array.of(9, 1, 2, 3, 4).subarray(1);
+    Object.defineProperty(chunk, "subarray", { value: () => Uint8Array.of(99) });
+    replay.append(chunk);
+    expect(replay.snapshot()).toEqual([Uint8Array.of(3, 4)]);
+  });
+
+  it("retains the same suffix across every partition of a short byte stream", () => {
+    const input = Uint8Array.of(0, 1, 2, 253, 254, 255);
+    for (let capacity = 0; capacity <= input.length + 1; capacity++) {
+      for (let cuts = 0; cuts < 1 << (input.length - 1); cuts++) {
+        const replay = new BoundedReplayBuffer(capacity);
+        let start = 0;
+        for (let end = 1; end <= input.length; end++) {
+          if (end === input.length || (cuts & (1 << (end - 1))) !== 0) {
+            const chunk = Buffer.from(input.subarray(start, end));
+            replay.append(chunk);
+            chunk.fill(42);
+            const snapshot = replay.snapshot();
+            expect(Buffer.concat(snapshot)).toEqual(
+              Buffer.from(input.subarray(Math.max(0, end - capacity), end)),
+            );
+            expect(replay.byteLength).toBe(Math.min(capacity, end));
+            for (const retained of snapshot) {
+              retained.fill(99);
+            }
+            start = end;
+          }
+        }
+      }
+    }
+  });
+
   it.each([4, 6, 8])("owns Buffer input and snapshots with a %i-byte limit", (limit) => {
     const replay = new BoundedReplayBuffer(limit);
     const source = Buffer.from("_abcdef_").subarray(1, 7);
@@ -43,6 +92,76 @@ describe("BoundedReplayBuffer", () => {
 });
 
 describe("TerminalFanout", () => {
+  it("leaves the subscriber ID available when reading replay fails", () => {
+    const fanout = new TerminalFanout();
+    const failure = new Error("replay option failed");
+    expect(() =>
+      fanout.subscribe("client", {
+        get replay(): boolean {
+          throw failure;
+        },
+      }),
+    ).toThrow(failure);
+    expect(fanout.subscriberCount).toBe(0);
+    fanout.subscribe("client").close();
+  });
+
+  it("preserves close and nested subscribers created while reading replay", async () => {
+    const closed = new TerminalFanout();
+    expect(() =>
+      closed.subscribe("client", {
+        get replay() {
+          closed.close();
+          return true;
+        },
+      }),
+    ).toThrow("terminal fanout is closed");
+    expect(closed.subscriberCount).toBe(0);
+
+    const fanout = new TerminalFanout();
+    let nested: ReturnType<typeof fanout.subscribe> | undefined;
+    expect(() =>
+      fanout.subscribe("client", {
+        get replay() {
+          nested = fanout.subscribe("client");
+          return true;
+        },
+      }),
+    ).toThrow("already exists");
+    expect(fanout.subscriberCount).toBe(1);
+    fanout.publish(Uint8Array.of(7));
+    fanout.close();
+    expect(await collectTerminalOutput(nested!)).toEqual([Uint8Array.of(7)]);
+  });
+
+  it.each(["drop-oldest", "disconnect"] as const)(
+    "uses actual bytes for %s overflow",
+    async (policy) => {
+      const onEvent = vi.fn();
+      const fanout = new TerminalFanout({
+        replayBytes: 0,
+        subscriberBufferBytes: 2,
+        slowSubscriberPolicy: policy,
+        onEvent,
+      });
+      const iterator = fanout.subscribe("slow")[Symbol.asyncIterator]();
+      const chunk = Uint8Array.of(1, 2, 3, 4);
+      Object.defineProperty(chunk, "byteLength", { value: 1 });
+      fanout.publish(chunk);
+      expect(onEvent).toHaveBeenCalledWith({
+        type: "subscriber-overflow",
+        subscriberId: "slow",
+        policy,
+        droppedBytes: policy === "disconnect" ? 4 : 2,
+      });
+      if (policy === "disconnect") {
+        expect((await iterator.next()).done).toBe(true);
+      } else {
+        expect((await iterator.next()).value).toEqual(Uint8Array.of(3, 4));
+      }
+    },
+  );
+
   it("drops whole queued chunks and reports their exact byte counts", async () => {
     const dropped: number[] = [];
     const fanout = new TerminalFanout({
@@ -255,6 +374,26 @@ describe("TerminalFanout", () => {
 });
 
 describe("BatchPublisher", () => {
+  it("flushes at the number of owned bytes even when the producer shadows byteLength", async () => {
+    const batches: Uint8Array[] = [];
+    const publisher = new BatchPublisher(
+      async (batch) => {
+        batches.push(batch);
+      },
+      { maxBatchBytes: 4, flushIntervalMs: 60_000 },
+    );
+    const chunk = Uint8Array.of(2, 3, 4);
+    Object.defineProperty(chunk, "byteLength", { value: 1 });
+    publisher.write(Uint8Array.of(1));
+    publisher.write(chunk);
+    await Promise.resolve();
+    try {
+      expect(batches).toEqual([Uint8Array.of(1, 2, 3, 4)]);
+    } finally {
+      await publisher.stop();
+    }
+  });
+
   it("keeps source bytes reusable when a sink mutates single-chunk batches", async () => {
     const batches: Uint8Array[] = [];
     const publisher = new BatchPublisher(async (batch) => {
@@ -298,6 +437,140 @@ describe("BatchPublisher", () => {
     expect(batches).toEqual(["abcd", "ef"]);
   });
 
+  it.each(["threshold", "timer", "abort"] as const)(
+    "reports a synchronous override failure once on automatic %s",
+    async (trigger) => {
+      vi.useFakeTimers();
+      try {
+        const failure = new Error("publisher override failed");
+        const onError = vi.fn();
+        const controller = new AbortController();
+        const publisher = new BatchPublisher(async () => {}, {
+          maxBatchBytes: trigger === "threshold" ? 1 : 8,
+          flushIntervalMs: 5,
+          onError,
+          signal: controller.signal,
+        });
+        const method = trigger === "abort" ? "stop" : "flush";
+        const override = vi.spyOn(publisher, method).mockImplementation(() => {
+          throw failure;
+        });
+        const attempts = trigger === "abort" ? 1 : 2;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          if (trigger === "abort") {
+            controller.abort();
+          } else {
+            publisher.write(bytes("a"));
+            if (trigger === "timer") {
+              await vi.advanceTimersByTimeAsync(5);
+            }
+          }
+        }
+        await Promise.resolve();
+        expect(override).toHaveBeenCalledTimes(attempts);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+        override.mockRestore();
+        await publisher.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["threshold", "timer"] as const)(
+    "flushes through a transparent proxy at the %s",
+    async (trigger) => {
+      vi.useFakeTimers();
+      try {
+        const sink = vi.fn(async (_batch: Uint8Array) => {});
+        const publisher = new Proxy(
+          new BatchPublisher(sink, {
+            maxBatchBytes: trigger === "threshold" ? 1 : 8,
+            flushIntervalMs: 5,
+          }),
+          {},
+        );
+        publisher.write(bytes("a"));
+        await vi.advanceTimersByTimeAsync(5);
+        expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("a"));
+        await publisher.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps automatic flush and stop independent of unrelated subclass methods", async () => {
+    const controller = new AbortController();
+    const unrelated = vi.fn();
+    class Publisher extends BatchPublisher {
+      runAutomatic() {
+        unrelated();
+      }
+    }
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new Publisher(sink, { maxBatchBytes: 1, signal: controller.signal });
+    publisher.write(bytes("a"));
+    controller.abort();
+    publisher.write(bytes("b"));
+    await publisher.stop();
+    expect(unrelated).not.toHaveBeenCalled();
+    expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("a"));
+  });
+
+  it("observes a returned native promise without reading its catch property", async () => {
+    const publisher = new BatchPublisher(async () => {}, { maxBatchBytes: 1 });
+    const completed = Promise.resolve();
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected catch lookup");
+    });
+    void Object.defineProperty(completed, "catch", { get: readCatch });
+    vi.spyOn(publisher, "flush").mockReturnValueOnce(completed);
+    publisher.write(bytes("a"));
+    await publisher.stop();
+    expect(readCatch).not.toHaveBeenCalled();
+  });
+
+  it("schedules the next write after a timer flush override rejects", async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new Error("flush failed");
+      const onError = vi.fn();
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 5, onError });
+      vi.spyOn(publisher, "flush").mockRejectedValueOnce(failure);
+      publisher.write(bytes("a"));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(onError).toHaveBeenCalledWith(failure);
+      publisher.write(bytes("b"));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(bytes("ab"));
+      await publisher.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("subscribes to the same signal it checked during construction", async () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const sink = vi.fn(async () => {});
+    let reads = 0;
+    const publisher = new BatchPublisher(sink, {
+      get signal() {
+        reads += 1;
+        return reads === 1 ? first.signal : second.signal;
+      },
+    });
+
+    first.abort();
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+    expect(reads).toBe(1);
+  });
+
   it("ignores writes when constructed with an already-aborted signal", async () => {
     const controller = new AbortController();
     controller.abort();
@@ -311,6 +584,162 @@ describe("BatchPublisher", () => {
     publisher.write(bytes("ignored"));
     await publisher.stop();
     expect(batches).toEqual([]);
+  });
+
+  it("honors abort during publisher listener installation", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const add = signal.addEventListener.bind(signal);
+    const remove = vi.spyOn(signal, "removeEventListener");
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      controller.abort();
+      add(...args);
+    });
+    const sink = vi.fn(async () => {});
+    const publisher = new BatchPublisher(sink, { signal });
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("keeps cancellation observed while rechecking the signal", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    vi.spyOn(signal, "aborted", "get")
+      .mockReturnValueOnce(false)
+      .mockImplementationOnce(() => {
+        controller.abort();
+        return false;
+      });
+    const sink = vi.fn(async () => {});
+    const publisher = new BatchPublisher(sink, { signal });
+    publisher.write(bytes("after abort"));
+    await publisher.stop();
+
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("removes a partially installed abort listener and retains the setup error", () => {
+    const { signal } = new AbortController();
+    const add = signal.addEventListener.bind(signal);
+    const setupError = new Error("registration failed");
+    const install = vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      throw setupError;
+    });
+    const remove = signal.removeEventListener.bind(signal);
+    const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+      remove(...args);
+      throw new Error("removal failed");
+    });
+
+    expect(() => new BatchPublisher(async () => {}, { signal })).toThrow(setupError);
+    expect(cleanup).toHaveBeenCalledWith("abort", install.mock.calls[0]?.[1]);
+  });
+
+  it("flushes accepted bytes and rejects later writes when abort removal fails", async () => {
+    const { signal } = new AbortController();
+    const failure = new Error("removal failed");
+    const batches: string[] = [];
+    const publisher = new BatchPublisher(
+      async (batch) => {
+        batches.push(text([batch]));
+      },
+      { signal },
+    );
+    const remove = vi.spyOn(signal, "removeEventListener").mockImplementationOnce(() => {
+      publisher.write(bytes("during removal"));
+      throw failure;
+    });
+
+    publisher.write(bytes("accepted"));
+    await expect(publisher.stop()).rejects.toBe(failure);
+    expect(batches).toEqual(["accepted"]);
+    publisher.write(bytes("after stop"));
+    await publisher.stop();
+    expect(batches).toEqual(["accepted"]);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the accepted batch when abort removal reenters stop", async () => {
+    const { signal } = new AbortController();
+    let startSink!: () => void;
+    let finishSink!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startSink = resolve;
+    });
+    const finish = new Promise<void>((resolve) => {
+      finishSink = resolve;
+    });
+    const publisher = new BatchPublisher(
+      async () => {
+        startSink();
+        await finish;
+      },
+      { signal },
+    );
+    let nested: Promise<void> | undefined;
+    let settled = false;
+    const remove = signal.removeEventListener.bind(signal);
+    const removal = vi.spyOn(signal, "removeEventListener").mockImplementationOnce((...args) => {
+      remove(...args);
+      nested = publisher.stop().then(() => {
+        settled = true;
+      });
+    });
+
+    publisher.write(bytes("accepted"));
+    const stopping = publisher.stop();
+    try {
+      await started;
+      await Promise.resolve();
+      expect(nested).toBeDefined();
+      expect(settled).toBe(false);
+      expect(removal).toHaveBeenCalledOnce();
+    } finally {
+      finishSink();
+      await Promise.all([stopping, nested]);
+    }
+  });
+
+  it("shares the first stop's flush when an override defers forwarding", async () => {
+    let resume!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    class DeferredPublisher extends BatchPublisher {
+      override async flush() {
+        await barrier;
+        await super.flush();
+      }
+    }
+    const { signal } = new AbortController();
+    const sink = vi.fn(async () => {});
+    const publisher = new DeferredPublisher(sink, { signal });
+    let nested: Promise<void> | undefined;
+    let settled = false;
+    const remove = signal.removeEventListener.bind(signal);
+    vi.spyOn(signal, "removeEventListener").mockImplementationOnce((...args) => {
+      remove(...args);
+      nested = publisher.stop().then(() => {
+        settled = true;
+      });
+    });
+
+    publisher.write(bytes("accepted"));
+    const stopping = publisher.stop();
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(nested).toBeDefined();
+      expect(settled).toBe(false);
+      expect(sink).not.toHaveBeenCalled();
+    } finally {
+      resume();
+      await Promise.all([nested, stopping]);
+    }
+    expect(sink).toHaveBeenCalledOnce();
   });
 
   it("stops buffering after the sink fails", async () => {
@@ -366,6 +795,52 @@ describe("BatchPublisher", () => {
       expect(onError).toHaveBeenCalledOnce();
     },
   );
+
+  it("detaches the abort listener when the sink fails", async () => {
+    const abort = new AbortController();
+    const removed = vi.spyOn(abort.signal, "removeEventListener");
+    const failure = new Error("sink failed");
+    const batch = new BatchPublisher(
+      async () => {
+        throw failure;
+      },
+      { signal: abort.signal },
+    );
+
+    batch.write(Uint8Array.of(42));
+    await expect(batch.flush()).rejects.toBe(failure);
+    expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
+  });
+
+  it("keeps the sink failure and clears buffered writes when abort removal throws", async () => {
+    vi.useFakeTimers();
+    try {
+      const { signal } = new AbortController();
+      const failure = new Error("sink failed");
+      const remove = vi.spyOn(signal, "removeEventListener").mockImplementationOnce(() => {
+        throw new Error("removal failed");
+      });
+      let rejectSink!: (error: Error) => void;
+      const accepted = new Promise<void>((_, reject) => {
+        rejectSink = reject;
+      });
+      const sink = vi.fn(() => accepted);
+      const publisher = new BatchPublisher(sink, { signal });
+
+      publisher.write(bytes("first"));
+      const flushed = publisher.flush();
+      publisher.write(bytes("discard"));
+      rejectSink(failure);
+
+      await expect(flushed).rejects.toBe(failure);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(publisher.stop()).rejects.toBe(failure);
+      expect(sink).toHaveBeenCalledOnce();
+      expect(remove).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("reports one sink failure when a second batch is queued behind it", async () => {
     const errors: unknown[] = [];

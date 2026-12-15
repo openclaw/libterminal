@@ -1,3 +1,5 @@
+import { byteCount, copyByteSuffix } from "./bytes.js";
+
 export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
   private readonly maxBytes: number;
   private chunks: Uint8Array[] = [];
@@ -17,18 +19,22 @@ export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
     if (this.closed) {
       return 0;
     }
-    const waiter = this.waiters.shift();
+    const waiter = this.waiters[0];
     if (waiter) {
-      waiter({ done: false, value: new Uint8Array(bytes) });
+      const value = new Uint8Array(bytes);
+      this.waiters.shift();
+      waiter({ done: false, value });
       return 0;
     }
-    if (policy === "disconnect" && this.bytes + bytes.byteLength > this.maxBytes) {
-      return bytes.byteLength;
+    const length = byteCount(bytes);
+    if (policy === "disconnect" && this.bytes + length > this.maxBytes) {
+      return length;
     }
 
+    const chunk = copyByteSuffix(bytes, length, this.maxBytes);
     let droppedBytes = 0;
     let removedChunks = 0;
-    while (removedChunks < this.chunks.length && this.bytes + bytes.byteLength > this.maxBytes) {
+    while (removedChunks < this.chunks.length && this.bytes + length > this.maxBytes) {
       const removedBytes = this.chunks[removedChunks++].byteLength;
       this.bytes -= removedBytes;
       droppedBytes += removedBytes;
@@ -36,12 +42,9 @@ export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
     if (removedChunks > 0) {
       this.chunks.splice(0, removedChunks);
     }
-    const chunk = new Uint8Array(
-      bytes.byteLength > this.maxBytes ? bytes.subarray(bytes.byteLength - this.maxBytes) : bytes,
-    );
     this.chunks.push(chunk);
     this.bytes += chunk.byteLength;
-    return droppedBytes + Math.max(0, bytes.byteLength - chunk.byteLength);
+    return droppedBytes + length - chunk.byteLength;
   }
 
   async next(): Promise<IteratorResult<Uint8Array>> {

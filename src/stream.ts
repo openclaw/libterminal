@@ -1,6 +1,6 @@
-import { abortedResult, abortPromise } from "./abort.js";
+import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
-import { concatenateBytes } from "./bytes.js";
+import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 
 export type TerminalStreamTarget = {
@@ -13,15 +13,16 @@ export async function attachTerminalStream(
   signal?: AbortSignal,
 ): Promise<void> {
   const iterator = source[Symbol.asyncIterator]();
-  const aborted = abortPromise(signal);
+  let aborted: AbortWaiter | undefined;
   let completed = false;
   try {
+    aborted = signal && new AbortWaiter(signal);
     for (;;) {
       if (signal?.aborted) {
         return;
       }
       const result = aborted
-        ? await Promise.race([iterator.next(), aborted.promise])
+        ? await Promise.race([iterator.next(), aborted.next()])
         : await iterator.next();
       if (result === abortedResult || result.done) {
         completed = result !== abortedResult;
@@ -37,7 +38,10 @@ export async function attachTerminalStream(
       try {
         const returned = iterator.return?.();
         if (aborted) {
-          await Promise.race([aborted.promise, returned]);
+          await Promise.race([aborted.next(), returned]);
+        } else if (signal) {
+          // Listener installation failed. Start cleanup without blocking the setup error.
+          void ignoreCleanupFailure(returned);
         } else {
           await returned;
         }
@@ -79,6 +83,7 @@ export class BoundedReplayBuffer {
       throw new RangeError("maxBytes must be a non-negative safe integer");
     }
     this.maxBytes = maxBytes;
+    Object.defineProperty(this, "maxBytes", { writable: false, configurable: false });
   }
 
   get byteLength(): number {
@@ -86,13 +91,12 @@ export class BoundedReplayBuffer {
   }
 
   append(bytes: Uint8Array): void {
-    if (bytes.byteLength === 0 || this.maxBytes === 0) {
+    const length = byteCount(bytes);
+    if (length === 0 || this.maxBytes === 0) {
       return;
     }
     // Buffer.slice() aliases its source; always take ownership of retained bytes.
-    const chunk = new Uint8Array(
-      bytes.byteLength > this.maxBytes ? bytes.subarray(bytes.byteLength - this.maxBytes) : bytes,
-    );
+    const chunk = copyByteSuffix(bytes, length, this.maxBytes);
     this.chunks.push(chunk);
     this.storedBytes += chunk.byteLength;
     this.trim();
@@ -156,15 +160,20 @@ export class TerminalFanout {
   }
 
   publish(bytes: Uint8Array): void {
-    if (this.closed || bytes.byteLength === 0) {
+    if (this.closed) {
       return;
     }
-    this.replay.append(bytes);
+    const length = byteCount(bytes);
+    if (length === 0) {
+      return;
+    }
+    const view = fixedByteView(bytes, length);
+    this.replay.append(view);
     // Finish queue mutations before callbacks can publish again or replace subscribers.
     const subscribers = [...this.subscribers];
     const events: FanoutEvent[] = [];
     for (const [subscriberId, subscriber] of subscribers) {
-      const droppedBytes = subscriber.enqueue(bytes, this.slowSubscriberPolicy);
+      const droppedBytes = subscriber.enqueue(view, this.slowSubscriberPolicy);
       if (droppedBytes === 0) {
         continue;
       }
@@ -188,21 +197,27 @@ export class TerminalFanout {
     this.notify(events);
   }
 
-  subscribe(id: string, options?: { replay?: boolean }): TerminalSubscription {
+  private assertCanSubscribe(id: string): void {
     if (this.closed) {
       throw new LibterminalError("transport_closed", "terminal fanout is closed");
     }
     if (this.subscribers.has(id)) {
       throw new Error(`terminal subscriber ${id} already exists`);
     }
+  }
+
+  subscribe(id: string, options?: { replay?: boolean }): TerminalSubscription {
+    this.assertCanSubscribe(id);
+    const replay = options?.replay !== false;
+    this.assertCanSubscribe(id);
     const subscriber = new AsyncByteQueue(this.subscriberBufferBytes);
-    this.subscribers.set(id, subscriber);
-    if (options?.replay !== false) {
+    if (replay) {
       for (const chunk of this.replay.snapshot()) {
         subscriber.enqueue(chunk, "drop-oldest");
       }
     }
 
+    this.subscribers.set(id, subscriber);
     return {
       id,
       [Symbol.asyncIterator]: () => subscriber,
@@ -270,6 +285,17 @@ export type BatchPublisherOptions = {
   onError?: (error: unknown) => void;
 };
 
+async function runPublisherAction(
+  action: () => Promise<void>,
+  onFailure: (error: unknown) => void,
+): Promise<void> {
+  try {
+    await action();
+  } catch (error) {
+    onFailure(error);
+  }
+}
+
 export class BatchPublisher {
   private readonly sink: (bytes: Uint8Array) => Promise<void>;
   private readonly maxBatchBytes: number;
@@ -279,6 +305,7 @@ export class BatchPublisher {
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: Promise<void> = Promise.resolve();
+  private stopFlush?: Promise<void>;
   private failureReported = false;
   private stopped = false;
   private abortSignal?: AbortSignal;
@@ -295,28 +322,61 @@ export class BatchPublisher {
     if (!Number.isSafeInteger(this.flushIntervalMs) || this.flushIntervalMs < 0) {
       throw new RangeError("flushIntervalMs must be a non-negative safe integer");
     }
-    if (options?.signal?.aborted) {
+    const signal = options?.signal;
+    if (signal?.aborted) {
       this.stopped = true;
       return;
     }
-    this.abortSignal = options?.signal;
-    this.abortHandler = () => void this.stop().catch((error: unknown) => this.reportFailure(error));
-    this.abortSignal?.addEventListener("abort", this.abortHandler, { once: true });
+    if (!signal) {
+      return;
+    }
+    const abort = () =>
+      void runPublisherAction(
+        () => this.stop(),
+        (error) => this.reportFailure(error),
+      );
+    try {
+      signal.addEventListener("abort", abort, { once: true });
+      if (!this.stopped && signal.aborted) {
+        this.stopped = true;
+      }
+    } catch (error) {
+      try {
+        signal.removeEventListener("abort", abort);
+      } catch {
+        // Preserve the registration error after attempting to release the listener.
+      }
+      throw error;
+    }
+    if (this.stopped) {
+      signal.removeEventListener("abort", abort);
+      return;
+    }
+    this.abortSignal = signal;
+    this.abortHandler = abort;
   }
 
   write(bytes: Uint8Array): void {
-    if (this.stopped || bytes.byteLength === 0) {
+    if (this.stopped || byteCount(bytes) === 0) {
       return;
     }
-    this.chunks.push(new Uint8Array(bytes));
-    this.bytes += bytes.byteLength;
+    const chunk = new Uint8Array(bytes);
+    this.chunks.push(chunk);
+    this.bytes += chunk.byteLength;
     if (this.bytes >= this.maxBatchBytes) {
-      void this.flush().catch((error: unknown) => this.reportFailure(error));
+      void runPublisherAction(
+        () => this.flush(),
+        (error) => this.reportFailure(error),
+      );
       return;
     }
     if (!this.timer) {
       this.timer = setTimeout(() => {
-        void this.flush().catch((error: unknown) => this.reportFailure(error));
+        this.timer = undefined;
+        void runPublisherAction(
+          () => this.flush(),
+          (error) => this.reportFailure(error),
+        );
       }, this.flushIntervalMs);
     }
   }
@@ -336,19 +396,37 @@ export class BatchPublisher {
       .catch((error: unknown) => {
         this.stopped = true;
         this.dropBufferedChunks();
+        try {
+          this.detachAbort();
+        } catch {
+          // A later stop can retry removal. Keep the sink rejection on the pending batch.
+        }
         throw error;
       });
     await this.pending;
   }
 
   async stop(): Promise<void> {
-    this.detachAbort();
-    if (this.stopped) {
-      await this.pending;
-      return;
+    if (!this.stopped) {
+      this.stopped = true;
+      // An overridden flush or a listener remover may reenter stop().
+      let resolveFlush!: (result: Promise<void>) => void;
+      let rejectFlush!: (error: unknown) => void;
+      this.stopFlush = new Promise<void>((resolve, reject) => {
+        resolveFlush = resolve;
+        rejectFlush = reject;
+      });
+      try {
+        resolveFlush(this.flush());
+      } catch (error) {
+        rejectFlush(error);
+      }
     }
-    this.stopped = true;
-    await this.flush();
+    try {
+      this.detachAbort();
+    } finally {
+      await (this.stopFlush ?? this.pending);
+    }
   }
 
   private reportFailure(error: unknown): void {
@@ -374,10 +452,19 @@ export class BatchPublisher {
   }
 
   private detachAbort(): void {
-    if (this.abortSignal && this.abortHandler) {
-      this.abortSignal.removeEventListener("abort", this.abortHandler);
+    const signal = this.abortSignal;
+    const handler = this.abortHandler;
+    if (!signal || !handler) {
+      return;
     }
     this.abortSignal = undefined;
     this.abortHandler = undefined;
+    try {
+      signal.removeEventListener("abort", handler);
+    } catch (error) {
+      this.abortSignal = signal;
+      this.abortHandler = handler;
+      throw error;
+    }
   }
 }

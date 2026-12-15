@@ -2,8 +2,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, abortPromise } from "./abort.js";
+import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import { AsyncByteQueue } from "./byte-queue.js";
+import { createStreamingTextDecoder } from "./bytes.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
   assertTerminalSize,
@@ -12,6 +13,7 @@ import {
   type TerminalExit,
   type TerminalSize,
 } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 
@@ -89,7 +91,7 @@ export async function loadNodePtyDriver(): Promise<PtyDriver> {
 
 export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<LocalPtySession> {
   throwIfAborted(options.signal);
-  const size = assertTerminalSize(options.size ?? { columns: 120, rows: 34 });
+  const size = checkedTerminalSize(options.size ?? { columns: 120, rows: 34 });
   const outputBufferBytes = options.outputBufferBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(outputBufferBytes) || outputBufferBytes < 1) {
     throw new RangeError("outputBufferBytes must be a positive safe integer");
@@ -97,7 +99,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   const output = new AsyncByteQueue(outputBufferBytes);
   const driver = options.driver ?? (await loadNodePtyDriver());
   throwIfAborted(options.signal);
-  const inputDecoder = new TextDecoder();
+  const decodeInput = createStreamingTextDecoder();
   const terminal = driver.spawn(options.command, options.args ?? [], {
     name: options.name ?? process.env.TERM ?? "xterm-256color",
     columns: size.columns,
@@ -111,7 +113,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       return;
     }
     inputClosed = true;
-    const decoded = inputDecoder.decode();
+    const decoded = decodeInput();
     if (decoded) {
       terminal.write(decoded);
     }
@@ -123,28 +125,108 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       terminal.kill(signal);
     }
   };
-  const dataSubscription = terminal.onData((data) => {
-    const bytes = textEncoder.encode(data);
-    const droppedBytes = output.enqueue(bytes, "drop-oldest");
-    if (droppedBytes > 0) {
-      options.onOutputDrop?.(droppedBytes);
-    }
-    options.onOutput?.(bytes.slice());
+  let dataSubscription: DisposableLike | undefined;
+  let exitSubscription: DisposableLike | undefined;
+  let observedExit: TerminalExit | undefined;
+  let resolveExit!: (event: TerminalExit) => void;
+  let rejectExit!: (error: unknown) => void;
+  const exit = new Promise<TerminalExit>((resolve, reject) => {
+    resolveExit = resolve;
+    rejectExit = reject;
   });
-  let exitSubscription: DisposableLike;
-  const exit = new Promise<TerminalExit>((resolve) => {
+  let registrationFailed = false;
+  const abort = () => {
+    if (!registrationFailed && !observedExit) {
+      kill();
+    }
+  };
+  let registrationComplete = false;
+  let attachedSignal: AbortSignal | undefined;
+  const disposeSubscriptions = () => {
+    try {
+      dataSubscription?.dispose();
+    } finally {
+      exitSubscription?.dispose();
+    }
+  };
+  const settleExit = () => {
+    // A host can report exit before registration hands back its final resource.
+    if (!observedExit || !registrationComplete) {
+      return;
+    }
+    try {
+      attachedSignal?.removeEventListener("abort", abort);
+    } catch (error) {
+      rejectExit(error);
+    }
+    try {
+      disposeSubscriptions();
+      resolveExit(observedExit);
+    } catch (error) {
+      rejectExit(error);
+    }
+  };
+  try {
+    dataSubscription = terminal.onData((data) => {
+      if (registrationFailed || observedExit) {
+        return;
+      }
+      const bytes = textEncoder.encode(data);
+      if (bytes.length > 0) {
+        const droppedBytes = output.enqueue(bytes, "drop-oldest");
+        if (droppedBytes > 0) {
+          options.onOutputDrop?.(droppedBytes);
+        }
+      }
+      options.onOutput?.(bytes.slice());
+    });
     exitSubscription = terminal.onExit(({ exitCode, signal }) => {
-      dataSubscription.dispose();
-      exitSubscription.dispose();
+      if (observedExit) {
+        return;
+      }
+      observedExit = { code: exitCode, signal: signal ?? null };
       inputClosed = true;
       output.close();
-      resolve({ code: exitCode, signal: signal ?? null });
+      settleExit();
     });
-  });
-  const abort = () => kill();
-  options.signal?.addEventListener("abort", abort, { once: true });
-  void exit.finally(() => options.signal?.removeEventListener("abort", abort));
+    if (!observedExit) {
+      const signal = options.signal;
+      if (signal?.aborted) {
+        abort();
+      } else if (signal && !observedExit) {
+        attachedSignal = signal;
+        signal.addEventListener("abort", abort, { once: true });
+      }
+    }
+    registrationComplete = true;
+    settleExit();
+  } catch (error) {
+    registrationFailed = true;
+    try {
+      attachedSignal?.removeEventListener("abort", abort);
+    } catch {
+      // Preserve the registration failure.
+    }
+    try {
+      disposeSubscriptions();
+    } catch {
+      // Preserve the registration failure.
+    }
+    if (!observedExit) {
+      try {
+        terminal.kill();
+      } catch {
+        // The driver may already have lost the child.
+      }
+    }
+    throw error;
+  }
 
+  const assertRunning = () => {
+    if (observedExit) {
+      throw new LibterminalError("transport_closed", "PTY has exited");
+    }
+  };
   return {
     output,
     exit,
@@ -152,64 +234,202 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       if (inputClosed) {
         throw new LibterminalError("transport_closed", "PTY input is closed");
       }
-      const decoded = inputDecoder.decode(bytes, { stream: true });
+      const decoded = decodeInput(bytes);
       if (decoded) {
         terminal.write(decoded);
       }
     },
     resize: async (nextSize) => {
-      assertTerminalSize(nextSize);
-      terminal.resize(nextSize.columns, nextSize.rows);
+      assertRunning();
+      const { columns, rows } = checkedTerminalSize(nextSize);
+      assertRunning();
+      terminal.resize(columns, rows);
     },
     close: async () => kill(),
     kill,
   };
 }
 
+type AttachedInput = {
+  attachments: number;
+  previousRaw: boolean;
+  previousFlowing: boolean | null;
+  rawModeSet: boolean;
+  setupStarted: boolean;
+};
+
+const attachedInputs = new WeakMap<NodeJS.ReadStream, AttachedInput>();
+const capturingInput = new WeakSet<NodeJS.ReadStream>();
+
+class StdioCleanup {
+  private failure?: { error: unknown };
+
+  run(action: () => void): void {
+    try {
+      action();
+    } catch (error) {
+      this.failure ??= { error };
+    }
+  }
+
+  finish(): void {
+    if (this.failure) {
+      throw this.failure.error;
+    }
+  }
+}
+
+function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
+  const current = attachedInputs.get(stdin);
+  if (current) {
+    current.attachments++;
+    return current;
+  }
+  capturingInput.add(stdin);
+  try {
+    const input = {
+      attachments: 1,
+      previousRaw: stdin.isTTY ? stdin.isRaw : false,
+      previousFlowing: stdin.readableFlowing,
+      rawModeSet: false,
+      setupStarted: false,
+    };
+    attachedInputs.set(stdin, input);
+    return input;
+  } finally {
+    capturingInput.delete(stdin);
+  }
+}
+
+function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
+  if (--input.attachments > 0) {
+    return;
+  }
+  try {
+    if (!input.setupStarted) {
+      return;
+    }
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => {
+      if (input.rawModeSet || (stdin.isTTY && stdin.isRaw !== input.previousRaw)) {
+        stdin.setRawMode(input.previousRaw);
+      }
+    });
+    // A host hook may attach a new terminal before returning or throwing.
+    cleanup.run(() => {
+      if (input.attachments > 0 && stdin.isTTY && !stdin.isRaw) {
+        stdin.setRawMode(true);
+      }
+    });
+    if (input.attachments === 0 && input.previousFlowing !== true) {
+      let wasFlowing = false;
+      cleanup.run(() => {
+        wasFlowing = stdin.readableFlowing === true;
+      });
+      cleanup.run(() => {
+        if (input.attachments === 0) {
+          stdin.pause();
+        }
+      });
+      cleanup.run(() => {
+        if (input.attachments > 0 && (wasFlowing || stdin.isTTY) && !stdin.readableFlowing) {
+          stdin.resume();
+        }
+      });
+    }
+    cleanup.finish();
+  } finally {
+    if (input.attachments === 0) {
+      attachedInputs.delete(stdin);
+    }
+  }
+}
+
 export async function attachLocalStdio(
   terminal: TerminalDuplex,
   options?: AttachLocalStdioOptions,
 ): Promise<void> {
-  if (options?.signal?.aborted) {
+  const signal = options?.signal;
+  if (signal?.aborted) {
     await terminal.close("aborted");
     return;
   }
   const stdin = options?.stdin ?? process.stdin;
+  // A getter may reenter before the first attachment finishes capturing the baseline.
+  if (capturingInput.has(stdin)) {
+    await Promise.resolve();
+    if (signal?.aborted) {
+      await terminal.close("aborted");
+      return;
+    }
+  }
   const stdout = options?.stdout ?? process.stdout;
-  const output = terminal.output[Symbol.asyncIterator]();
-  const aborted = abortPromise(options?.signal);
-  const previousRaw = stdin.isTTY ? stdin.isRaw : false;
-  const previousFlowing = stdin.readableFlowing;
-  let rejectFailure!: (error: unknown) => void;
-  const failure = new Promise<never>((_, reject) => {
-    rejectFailure = reject;
-  });
-  void failure.catch(noop);
-  const waitForOperation = <T>(operation: Promise<T>): Promise<T | typeof abortedResult> =>
-    aborted
-      ? Promise.race([aborted.promise, operation, failure])
-      : Promise.race([operation, failure]);
-  const waitForCleanup = <T>(operation: Promise<T>): Promise<T | typeof abortedResult> =>
-    aborted ? Promise.race([aborted.promise, operation]) : operation;
+  let output: AsyncIterator<Uint8Array> | undefined;
+  const failure = new AbortController();
+  const interrupted = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  let firstFailure: { error: unknown } | undefined;
+  const rejectFailure = (error: unknown) => {
+    if (!firstFailure) {
+      firstFailure = { error };
+      failure.abort(firstFailure);
+    }
+  };
+  const stopped = new AbortWaiter(interrupted);
+  let aborted: AbortWaiter | undefined;
+  try {
+    aborted = signal && new AbortWaiter(signal);
+  } catch (error) {
+    try {
+      stopped.dispose();
+    } catch {
+      // Preserve the failure that prevented the attachment.
+    }
+    throw error;
+  }
+  const isInterrupted = () => {
+    if (firstFailure && interrupted.reason === firstFailure) {
+      throw firstFailure.error;
+    }
+    return interrupted.aborted;
+  };
+  const waitForOperation = <T>(operation: Promise<T>) => Promise.race([stopped.next(), operation]);
+  const waitForCleanup = <T>(operation: Promise<T>) =>
+    aborted ? Promise.race([aborted.next(), operation]) : operation;
   let acceptingInput = true;
   let pendingInput = Promise.resolve();
   const writeInput = (data: Buffer | string) => {
     const bytes = typeof data === "string" ? textEncoder.encode(data) : new Uint8Array(data);
     pendingInput = pendingInput.then(async () => {
-      if (acceptingInput && !options?.signal?.aborted) {
-        await terminal.write?.(bytes);
+      if (acceptingInput && !interrupted.aborted) {
+        // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply retains the receiver after the interruption check.
+        const write = terminal.write;
+        if (write != null && acceptingInput && !interrupted.aborted) {
+          await Reflect.apply(write, terminal, [bytes]);
+        }
       }
     });
     void pendingInput.catch(rejectFailure);
   };
   const resize = async () => {
-    if (options?.signal?.aborted) {
+    if (interrupted.aborted) {
       return;
     }
     const size = terminalSize(stdout);
-    await terminal.resize?.(size);
-    if (!options?.signal?.aborted) {
-      options?.onResize?.(size);
+    if (interrupted.aborted) {
+      return;
+    }
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply retains the receiver after the interruption check.
+    const resizeTerminal = terminal.resize;
+    if (interrupted.aborted) {
+      return;
+    }
+    await (resizeTerminal == null ? undefined : Reflect.apply(resizeTerminal, terminal, [size]));
+    if (interrupted.aborted) {
+      return;
+    }
+    const onResize = options?.onResize;
+    if (onResize != null && !interrupted.aborted) {
+      Reflect.apply(onResize, options, [size]);
     }
   };
   let pendingResize = Promise.resolve();
@@ -217,7 +437,13 @@ export async function attachLocalStdio(
     pendingResize = pendingResize.then(resize);
     void pendingResize.catch(rejectFailure);
   };
-  const abort = () => void terminal.close("aborted").catch(() => undefined);
+  let closeRequested = false;
+  const abort = () => {
+    if (!closeRequested) {
+      closeRequested = true;
+      void terminal.close("aborted").catch(noop);
+    }
+  };
   let stdoutErrorSeen = false;
   let retainingOutputError = false;
   const handleStdoutError = (error: unknown) => {
@@ -228,31 +454,53 @@ export async function attachLocalStdio(
     }
   };
   function releasePendingOutputError(): void {
-    stdout.off("error", handleStdoutError);
-    stdout.off("close", releasePendingOutputError);
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => stdout.off("error", handleStdoutError));
+    cleanup.run(() => stdout.off("close", releasePendingOutputError));
+    try {
+      cleanup.finish();
+    } catch (error) {
+      rejectFailure(error);
+    }
   }
 
-  if (stdin.isTTY) {
-    stdin.setRawMode(true);
-    stdin.resume();
-  }
-  stdin.on("data", writeInput);
-  stdin.on("error", rejectFailure);
-  stdout.on("resize", handleResize);
-  stdout.on("error", handleStdoutError);
-  options?.signal?.addEventListener("abort", abort, { once: true });
-
+  let input: AttachedInput | undefined;
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
-    pendingResize = resize();
-    if ((await waitForOperation(pendingResize)) === abortedResult) {
+    if (signal?.aborted) {
+      abort();
       return;
     }
-    for (;;) {
+    input = retainInput(stdin);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    output = terminal.output[Symbol.asyncIterator]();
+    if (signal?.aborted) {
+      return;
+    }
+    input.setupStarted = true;
+    if (stdin.isTTY) {
+      stdin.setRawMode(true);
+      input.rawModeSet = true;
+      stdin.resume();
+    }
+    stdin.on("data", writeInput);
+    stdin.on("error", rejectFailure);
+    stdout.on("resize", handleResize);
+    stdout.on("error", handleStdoutError);
+    pendingResize = resize();
+    await waitForOperation(pendingResize);
+    while (!isInterrupted()) {
       const next = await waitForOperation(output.next());
       if (next === abortedResult || next.done) {
         outputCompleted = next !== abortedResult;
+        break;
+      }
+      if (isInterrupted()) {
         break;
       }
       pendingOutput = writeToStream(stdout, next.value);
@@ -261,44 +509,49 @@ export async function attachLocalStdio(
       }
       pendingOutput = undefined;
     }
+    isInterrupted();
   } finally {
     // Queued input must not outlive the attachment, even when an active write is still pending.
     acceptingInput = false;
-    stdin.off("data", writeInput);
-    stdin.off("error", rejectFailure);
-    stdout.off("resize", handleResize);
+    const cleanup = new StdioCleanup();
+    cleanup.run(() => stdin.off("data", writeInput));
+    cleanup.run(() => stdin.off("error", rejectFailure));
+    cleanup.run(() => stdout.off("resize", handleResize));
     if (pendingOutput) {
       // A write callback can fail before the stream emits its error or close event.
       retainingOutputError = true;
-      const outputClosedBeforeSettlement = stdout.closed;
-      stdout.once("close", releasePendingOutputError);
+      let outputClosedBeforeSettlement = false;
+      cleanup.run(() => {
+        outputClosedBeforeSettlement = stdout.closed;
+      });
+      cleanup.run(() => stdout.once("close", releasePendingOutputError));
       void pendingOutput.then(releasePendingOutputError, () => {
         if (stdoutErrorSeen || outputClosedBeforeSettlement) {
           releasePendingOutputError();
         }
       });
     } else {
-      stdout.off("error", handleStdoutError);
+      cleanup.run(() => stdout.off("error", handleStdoutError));
     }
     try {
-      if (!outputCompleted) {
+      if (output && !outputCompleted) {
         const returned = output.return?.();
-        if (options?.signal?.aborted) {
-          void Promise.resolve(returned).catch(noop);
+        if (signal?.aborted) {
+          void ignoreCleanupFailure(returned);
         } else {
           await waitForCleanup(Promise.resolve(returned));
         }
       }
       await waitForCleanup(pendingResize);
     } finally {
-      aborted?.dispose();
-      options?.signal?.removeEventListener("abort", abort);
-      if (stdin.isTTY) {
-        stdin.setRawMode(previousRaw);
+      cleanup.run(() => stopped.dispose());
+      cleanup.run(() => aborted?.dispose());
+      cleanup.run(() => signal?.removeEventListener("abort", abort));
+      const retained = input;
+      if (retained) {
+        cleanup.run(() => releaseInput(stdin, retained));
       }
-      if (previousFlowing !== true) {
-        stdin.pause();
-      }
+      cleanup.finish();
     }
   }
 }

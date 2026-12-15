@@ -1,11 +1,20 @@
+import {
+  byteCount,
+  byteWindow,
+  fixedByteView,
+  payloadView,
+  textDecoderInput,
+  viewByteLength,
+} from "./bytes.js";
 import { assertTerminalSize, LibterminalError, type TerminalSize } from "./index.js";
+import { checkedTerminalSize } from "./size.js";
 
 export const TERMINAL_WS_MAGIC = 0x5943;
 export const TERMINAL_WS_VERSION = 2;
 export const DEFAULT_MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_SESSION_ID_BYTES = 4096;
 
-export const TerminalMessageType = {
+export const TerminalMessageType = Object.freeze({
   Hello: 1,
   Welcome: 2,
   Subscribe: 10,
@@ -25,16 +34,16 @@ export const TerminalMessageType = {
   Ping: 60,
   Pong: 61,
   Ack: 62,
-} as const;
+} as const);
 
 export type TerminalMessageType = (typeof TerminalMessageType)[keyof typeof TerminalMessageType];
 
-export const TerminalSubscribeFlags = {
+export const TerminalSubscribeFlags = Object.freeze({
   Output: 1 << 0,
   Snapshot: 1 << 1,
   Events: 1 << 2,
   OutputAcknowledgements: 1 << 3,
-} as const;
+} as const);
 
 export type TerminalFrame = {
   type: TerminalMessageType;
@@ -70,24 +79,35 @@ export function encodeTerminalFrame(
   limits?: TerminalFrameLimits,
 ): Uint8Array {
   const sessionId = params.sessionId ?? "";
+  // TextEncoder would silently collapse unpaired surrogates onto U+FFFD.
+  if (/[\uD800-\uDFFF]/u.test(sessionId)) {
+    throw invalidFrame("terminal frame session id contains an unpaired surrogate");
+  }
+  const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
+  // Valid UTF-8 uses at least one byte per UTF-16 code unit.
+  if (sessionId.length > maxSessionIdBytes) {
+    throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
+  }
   const sessionIdBytes = textEncoder.encode(sessionId);
   const payload = params.payload ?? new Uint8Array();
-  const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
 
   if (sessionIdBytes.byteLength > maxSessionIdBytes) {
     throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
   }
-  if (!isTerminalMessageType(params.type)) {
-    throw invalidFrame(`terminal frame message type ${String(params.type)} is unsupported`);
+  const type = params.type;
+  if (!isTerminalMessageType(type)) {
+    throw invalidFrame(`terminal frame message type ${String(type)} is unsupported`);
   }
 
   const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
-  const frameLength = headerLength + payload.length;
+  const payloadLength = byteCount(payload);
+  const frameLength = headerLength + payloadLength;
   if (frameLength > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
 
+  assertUint32(payloadLength, "terminal frame payload length");
   const frame = new Uint8Array(frameLength);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   let offset = 0;
@@ -95,29 +115,40 @@ export function encodeTerminalFrame(
   offset += 2;
   view.setUint8(offset, TERMINAL_WS_VERSION);
   offset += 1;
-  view.setUint8(offset, params.type);
+  view.setUint8(offset, type);
   offset += 1;
   view.setUint32(offset, sessionIdBytes.length, true);
   offset += 4;
   frame.set(sessionIdBytes, offset);
   offset += sessionIdBytes.length;
-  view.setUint32(offset, payload.length, true);
+  view.setUint32(offset, payloadLength, true);
   offset += 4;
-  frame.set(payload, offset);
+  if (payloadLength === 0) {
+    // An out-of-bounds or detached view also reports zero. Validate its internal slots.
+    Uint8Array.prototype.values.call(payload);
+    return frame;
+  }
+  // A length-tracking view can grow on another thread between framing and copying.
+  frame.set(fixedByteView(payload, payloadLength), offset);
   return frame;
 }
 
-export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimits): TerminalFrame {
+export function decodeTerminalFrame(
+  data: ArrayBufferView,
+  limits?: TerminalFrameLimits,
+): TerminalFrame {
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
   const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
-  if (data.byteLength > maxFrameBytes) {
+  const length = readableByteLength(data);
+  if (length > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
-  if (data.byteLength < 12) {
+  if (length < 12) {
     throw invalidFrame("terminal frame is shorter than its fixed header");
   }
 
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const bytes = byteWindow(data, length);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, length);
   let offset = 0;
   if (view.getUint16(offset, true) !== TERMINAL_WS_MAGIC) {
     throw invalidFrame("terminal frame has invalid magic");
@@ -141,13 +172,15 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
   if (sessionIdLength > maxSessionIdBytes) {
     throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
   }
-  if (offset + sessionIdLength + 4 > data.byteLength) {
+  if (offset + sessionIdLength + 4 > length) {
     throw invalidFrame("terminal frame session id length exceeds frame length");
   }
 
   let sessionId: string;
   try {
-    sessionId = sessionIdDecoder.decode(data.subarray(offset, offset + sessionIdLength));
+    sessionId = sessionIdDecoder.decode(
+      textDecoderInput(bytes.subarray(offset, offset + sessionIdLength)),
+    );
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal frame session id is not UTF-8", {
       cause,
@@ -156,18 +189,18 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
   offset += sessionIdLength;
   const payloadLength = view.getUint32(offset, true);
   offset += 4;
-  if (offset + payloadLength !== data.byteLength) {
+  if (offset + payloadLength !== length) {
     throw invalidFrame("terminal frame payload length does not match frame length");
   }
   return {
     type,
     sessionId,
-    payload: data.subarray(offset, offset + payloadLength),
+    payload: payloadView(data, bytes, offset, payloadLength),
   };
 }
 
 export function tryDecodeTerminalFrame(
-  data: Uint8Array,
+  data: ArrayBufferView,
   limits?: TerminalFrameLimits,
 ): TerminalFrame | null {
   try {
@@ -184,7 +217,7 @@ export function encodeSubscribePayload(params: {
   columns: number;
   rows: number;
 }): Uint8Array {
-  assertSubscribeSize({ columns: params.columns, rows: params.rows });
+  const { columns, rows } = assertSubscribeSize({ columns: params.columns, rows: params.rows });
   const flags = assertUint32(params.flags, "terminal subscribe flags");
   const snapshotMinIntervalMs = assertUint32(
     params.snapshotMinIntervalMs ?? 0,
@@ -199,16 +232,29 @@ export function encodeSubscribePayload(params: {
   view.setUint32(0, flags, true);
   view.setUint32(4, snapshotMinIntervalMs, true);
   view.setUint32(8, snapshotMaxIntervalMs, true);
-  view.setUint32(12, params.columns, true);
-  view.setUint32(16, params.rows, true);
+  view.setUint32(12, columns, true);
+  view.setUint32(16, rows, true);
   return payload;
 }
 
-export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
-  if (payload.byteLength !== 20) {
-    throw invalidFrame("terminal subscribe payload must be exactly 20 bytes");
+function readableByteLength(data: ArrayBufferView): number {
+  try {
+    return viewByteLength(data);
+  } catch (cause) {
+    throw new LibterminalError("invalid_frame", "terminal bytes are unreadable", { cause });
   }
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+}
+
+function controlView(payload: ArrayBufferView, size: number, name: string): DataView {
+  if (readableByteLength(payload) !== size) {
+    throw invalidFrame(`terminal ${name} payload must be exactly ${size} bytes`);
+  }
+  const bytes = byteWindow(payload, size);
+  return new DataView(bytes.buffer, bytes.byteOffset, size);
+}
+
+export function decodeSubscribePayload(payload: ArrayBufferView): TerminalSubscribe {
+  const view = controlView(payload, 20, "subscribe");
   const decoded = {
     flags: view.getUint32(0, true),
     snapshotMinIntervalMs: view.getUint32(4, true),
@@ -221,19 +267,16 @@ export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
 }
 
 export function encodeResizePayload(size: TerminalSize): Uint8Array {
-  assertTerminalSize(size);
+  const { columns, rows } = checkedTerminalSize(size);
   const payload = new Uint8Array(8);
   const view = new DataView(payload.buffer);
-  view.setUint32(0, size.columns >>> 0, true);
-  view.setUint32(4, size.rows >>> 0, true);
+  view.setUint32(0, columns, true);
+  view.setUint32(4, rows, true);
   return payload;
 }
 
-export function decodeResizePayload(payload: Uint8Array): TerminalSize {
-  if (payload.byteLength !== 8) {
-    throw invalidFrame("terminal resize payload must be exactly 8 bytes");
-  }
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+export function decodeResizePayload(payload: ArrayBufferView): TerminalSize {
+  const view = controlView(payload, 8, "resize");
   return assertTerminalSize({
     columns: view.getUint32(0, true),
     rows: view.getUint32(4, true),
@@ -247,11 +290,8 @@ export function encodeAckPayload(bytes: number): Uint8Array {
   return payload;
 }
 
-export function decodeAckPayload(payload: Uint8Array): number {
-  if (payload.byteLength !== 4) {
-    throw invalidFrame("terminal acknowledgement payload must be exactly 4 bytes");
-  }
-  return new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getUint32(0, true);
+export function decodeAckPayload(payload: ArrayBufferView): number {
+  return controlView(payload, 4, "acknowledgement").getUint32(0, true);
 }
 
 export function encodeJsonPayload(value: unknown): Uint8Array {
@@ -271,7 +311,7 @@ export function encodeJsonPayload(value: unknown): Uint8Array {
 
 export function decodeJsonPayload(payload: Uint8Array): unknown {
   try {
-    const value: unknown = JSON.parse(textDecoder.decode(payload));
+    const value: unknown = JSON.parse(textDecoder.decode(textDecoderInput(payload)));
     return value;
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal JSON payload is invalid", { cause });

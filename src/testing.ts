@@ -1,5 +1,5 @@
 import { AsyncByteQueue } from "./byte-queue.js";
-import { concatenateBytes } from "./bytes.js";
+import { createStreamingTextDecoder } from "./bytes.js";
 import type { TerminalDuplex, TerminalSize } from "./index.js";
 import {
   WEB_SOCKET_OPEN,
@@ -9,7 +9,7 @@ import {
   type WebSocketPayload,
 } from "./worker.js";
 
-export const LIBTERMINAL_EXPORTS = [
+export const LIBTERMINAL_EXPORTS = Object.freeze([
   "@openclaw/libterminal",
   "@openclaw/libterminal/protocol",
   "@openclaw/libterminal/stream",
@@ -18,7 +18,7 @@ export const LIBTERMINAL_EXPORTS = [
   "@openclaw/libterminal/worker",
   "@openclaw/libterminal/worker-assets",
   "@openclaw/libterminal/testing",
-] as const;
+] as const);
 
 export type FakeTerminalDuplex = TerminalDuplex & {
   readonly writes: Uint8Array[];
@@ -122,8 +122,12 @@ export class ManualClock {
   }
 
   setTimeout(callback: () => void, delayMs: number): number {
+    if (!Number.isFinite(delayMs)) {
+      throw new RangeError("delayMs must be finite");
+    }
+    const at = this.deadline(Math.max(0, delayMs));
     const id = this.nextId++;
-    this.tasks.set(id, { at: this.currentTime + Math.max(0, delayMs), callback });
+    this.tasks.set(id, { at, callback });
     return id;
   }
 
@@ -135,7 +139,7 @@ export class ManualClock {
     if (!Number.isFinite(durationMs) || durationMs < 0) {
       throw new RangeError("durationMs must be a non-negative finite number");
     }
-    const target = this.currentTime + durationMs;
+    const target = this.deadline(durationMs);
     for (;;) {
       const next = this.nextTask(target);
       if (!next) {
@@ -145,7 +149,15 @@ export class ManualClock {
       this.tasks.delete(next.id);
       next.callback();
     }
-    this.currentTime = target;
+    this.currentTime = Math.max(this.currentTime, target);
+  }
+
+  private deadline(delay: number): number {
+    const target = this.currentTime + delay;
+    if (!Number.isFinite(target) || (delay > 0 && target === this.currentTime)) {
+      throw new RangeError("clock deadline cannot represent the requested delay");
+    }
+    return target;
   }
 
   private nextTask(target: number): { id: number; at: number; callback: () => void } | undefined {
@@ -165,13 +177,21 @@ export function terminalBytes(value: string): Uint8Array {
 }
 
 export function terminalText(chunks: Iterable<Uint8Array>): string {
-  return new TextDecoder().decode(concatenateBytes([...chunks]));
+  const decode = createStreamingTextDecoder();
+  let text = "";
+  for (const chunk of chunks) {
+    text += decode(chunk);
+  }
+  return text + decode();
 }
 
 export async function collectTerminalOutput(
   output: AsyncIterable<Uint8Array>,
   limit = Number.POSITIVE_INFINITY,
 ): Promise<Uint8Array[]> {
+  if (limit <= 0) {
+    return [];
+  }
   const chunks: Uint8Array[] = [];
   for await (const chunk of output) {
     chunks.push(new Uint8Array(chunk));

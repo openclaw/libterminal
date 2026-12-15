@@ -82,6 +82,11 @@ async function showOutput(
 }
 ```
 
+Set `fitAddonOwner` when an injected terminal needs the original fit addon in
+`loadAddon`. Use `"terminal"` when the terminal disposes the addon after a
+successful load, or `"controller"` when it borrows the addon. Both pass through
+the original disposal method. If loading throws, the controller attempts cleanup.
+
 Aborting an attached stream stops buffered output as well as future reads.
 Cancellation also stops waiting for source cleanup. Cleanup failures never replace
 an existing read or terminal-write failure, and abort-only cleanup errors are ignored.
@@ -158,8 +163,9 @@ const terminal = await spawnLocalPty({
 await attachLocalStdio(terminal);
 ```
 
-PTY output queues are bounded by default. Raw stdin mode is restored when the
-session ends, errors, or aborts.
+PTY output queues are bounded by default. Attachments that share stdin each
+receive its input. When the last attachment ends, errors, or aborts, it restores
+the original raw mode and pauses stdin if it was initially paused or idle.
 
 Stdio input bytes are copied when received, before queued terminal writes, so
 input producers can immediately reuse their buffers.
@@ -187,7 +193,7 @@ await bridge.completed;
 The product remains responsible for authenticating both sockets and deciding
 which capabilities grant control.
 
-Closing the bridge stops forwarding immediately. `completed` still waits for
+Closing the bridge stops forwarding immediately and resolves pending control checks as denied. `completed` still waits for
 already-started message conversions to settle, discarding their results after
 teardown.
 

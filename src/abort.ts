@@ -1,19 +1,42 @@
 export const abortedResult = Symbol("aborted");
 
-export function abortPromise(
-  signal?: AbortSignal,
-): { promise: Promise<typeof abortedResult>; dispose(): void } | undefined {
-  if (!signal) {
-    return undefined;
+export async function ignoreCleanupFailure(returned: Promise<unknown> | undefined): Promise<void> {
+  try {
+    await returned;
+  } catch {
+    // The caller has already failed or completed cancellation.
   }
-  if (signal.aborted) {
-    return { promise: Promise.resolve(abortedResult), dispose: () => undefined };
+}
+
+// One sequential consumer per waiter. Each operation replaces the previous resolver.
+export class AbortWaiter {
+  private wake?: () => void;
+  private readonly abort = () => this.wake?.();
+
+  constructor(private readonly signal: AbortSignal) {
+    try {
+      signal.addEventListener("abort", this.abort, { once: true });
+    } catch (error) {
+      try {
+        signal.removeEventListener("abort", this.abort);
+      } catch {
+        // A custom signal can install its listener before throwing.
+      }
+      throw error;
+    }
   }
-  let resolveAbort!: (value: typeof abortedResult) => void;
-  const promise = new Promise<typeof abortedResult>((resolve) => {
-    resolveAbort = resolve;
-  });
-  const abort = () => resolveAbort(abortedResult);
-  signal.addEventListener("abort", abort, { once: true });
-  return { promise, dispose: () => signal.removeEventListener("abort", abort) };
+
+  next(): Promise<typeof abortedResult> {
+    return new Promise((resolve) => {
+      this.wake = () => resolve(abortedResult);
+      if (this.signal.aborted) {
+        this.wake();
+      }
+    });
+  }
+
+  dispose(): void {
+    this.signal.removeEventListener("abort", this.abort);
+    this.wake = undefined;
+  }
 }

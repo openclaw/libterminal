@@ -1,5 +1,11 @@
-import { hasArrayBuffer } from "./bytes.js";
+import {
+  arrayBufferByteLength,
+  copyViewBytes,
+  getArrayBufferReader,
+  isArrayBuffer,
+} from "./bytes.js";
 import { LibterminalError } from "./index.js";
+import { SocketListeners } from "./socket-listeners.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
 
 export const WEB_SOCKET_CONNECTING = 0;
@@ -62,6 +68,7 @@ export function bridgeWebSockets(
   let rightOutputQueue = Promise.resolve();
   let controlTimer: ReturnType<typeof setInterval> | undefined;
   let controlCheckInFlight: Promise<boolean> | undefined;
+  const cancelControlChecks = new Set<() => void>();
   let leftCanSend = true;
   let outstandingRightBytes = 0;
   let stopped = false;
@@ -84,30 +91,39 @@ export function bridgeWebSockets(
     }
   };
 
-  const stop = () => {
+  const listeners = new SocketListeners(reportError);
+  const stop = (forwardClose?: () => void) => {
     if (stopped) {
       return;
     }
     stopped = true;
-    if (controlTimer) {
-      clearInterval(controlTimer);
-      controlTimer = undefined;
+    try {
+      forwardClose?.();
+    } finally {
+      for (const cancel of cancelControlChecks) {
+        cancel();
+      }
+      cancelControlChecks.clear();
+      if (controlTimer) {
+        clearInterval(controlTimer);
+        controlTimer = undefined;
+      }
+      listeners.dispose();
+      void Promise.allSettled([leftInputQueue, rightOutputQueue]).then(() => resolveCompleted());
     }
-    left.removeEventListener("message", onLeftMessage);
-    right.removeEventListener("message", onRightMessage);
-    left.removeEventListener("close", onLeftClose);
-    right.removeEventListener("close", onRightClose);
-    left.removeEventListener("error", onLeftError);
-    right.removeEventListener("error", onRightError);
-    void Promise.allSettled([leftInputQueue, rightOutputQueue]).then(() => resolveCompleted());
   };
 
   const close = (code = 1000, reason = "bridge closed") => {
-    stop();
-    closePair(left, right, code, sanitizeReason(reason));
+    stop(() => {
+      const sanitized = sanitizeReason(reason);
+      closeSockets([left, right], code, () => sanitized);
+    });
   };
 
   const fail = (error: unknown) => {
+    if (stopped) {
+      return;
+    }
     reportError(error);
     close(1011, "terminal bridge error");
   };
@@ -120,7 +136,12 @@ export function bridgeWebSockets(
     try {
       canSend = await options.canSendLeft();
     } catch (error) {
-      reportError(error);
+      if (!stopped) {
+        reportError(error);
+      }
+    }
+    if (stopped) {
+      return false;
     }
     leftCanSend = canSend;
     if (!canSend) {
@@ -138,9 +159,27 @@ export function bridgeWebSockets(
       if (stopped) {
         return false;
       }
-      controlCheckInFlight ??= verifyControl().finally(() => {
-        controlCheckInFlight = undefined;
-      });
+      if (!controlCheckInFlight) {
+        // A verifier may itself await a nested check before providing its decision.
+        const decision = verifyControl();
+        let cancel!: () => void;
+        const pending = new Promise<boolean>((resolve, reject) => {
+          cancel = () => resolve(false);
+          void decision.then(resolve, reject);
+        });
+        const checked = pending.finally(() => {
+          cancelControlChecks.delete(cancel);
+          if (controlCheckInFlight === checked) {
+            controlCheckInFlight = undefined;
+          }
+        });
+        if (stopped) {
+          cancel();
+        } else {
+          cancelControlChecks.add(cancel);
+        }
+        controlCheckInFlight = checked;
+      }
       const allowed = await controlCheckInFlight;
       return !stopped && allowed;
     } catch (error) {
@@ -151,8 +190,23 @@ export function bridgeWebSockets(
 
   const canForward = () => !stopped && pairIsOpen(left, right);
 
-  function onLeftMessage(event: WebSocketMessageEventLike): void {
-    const data = captureWebSocketMessageData(event.data);
+  function captureMessage(enqueue: (data: unknown) => void) {
+    return (event: WebSocketMessageEventLike): void => {
+      if (stopped) {
+        return;
+      }
+      try {
+        const captured = captureWebSocketMessageData(event.data);
+        if (!stopped) {
+          enqueue(captured);
+        }
+      } catch (error) {
+        fail(error);
+      }
+    };
+  }
+
+  const onLeftMessage = captureMessage((data) => {
     leftInputQueue = leftInputQueue
       .then(async () => {
         if (!canForward()) {
@@ -178,10 +232,9 @@ export function bridgeWebSockets(
         right.send(forwarded);
       })
       .catch(fail);
-  }
+  });
 
-  function onRightMessage(event: WebSocketMessageEventLike): void {
-    const data = captureWebSocketMessageData(event.data);
+  const onRightMessage = captureMessage((data) => {
     rightOutputQueue = rightOutputQueue
       .then(async () => {
         if (!canForward()) {
@@ -191,60 +244,87 @@ export function bridgeWebSockets(
         if (!canForward()) {
           return;
         }
+        // A successful send can transfer the buffer and detach it before returning.
+        const binaryLength = arrayBufferByteLength(forwarded);
         left.send(forwarded);
         if (options.forwardRightOutputAcknowledgements) {
-          outstandingRightBytes += terminalMessageByteLength(forwarded);
+          outstandingRightBytes += binaryLength ?? terminalMessageByteLength(forwarded);
         } else if (options.acknowledgeRightOutputImmediately) {
-          sendOutputAcknowledgement(right, terminalMessageByteLength(forwarded));
+          sendOutputAcknowledgement(right, binaryLength ?? terminalMessageByteLength(forwarded));
         }
       })
       .catch(fail);
-  }
+  });
 
   function onLeftClose(event: WebSocketCloseEventLike): void {
-    closePeer(event, right, sanitizeReason);
-    stop();
+    if (stopped) {
+      return;
+    }
+    stop(() => closePeer(event, right, sanitizeReason));
   }
 
   function onRightClose(event: WebSocketCloseEventLike): void {
-    closePeer(event, left, sanitizeReason);
-    stop();
+    if (stopped) {
+      return;
+    }
+    stop(() => closePeer(event, left, sanitizeReason));
   }
 
   function onLeftError(): void {
+    if (stopped) {
+      return;
+    }
     fail(new LibterminalError("transport_closed", "left WebSocket failed"));
   }
 
   function onRightError(): void {
+    if (stopped) {
+      return;
+    }
     fail(new LibterminalError("transport_closed", "right WebSocket failed"));
   }
 
-  left.addEventListener("message", onLeftMessage);
-  right.addEventListener("message", onRightMessage);
-  left.addEventListener("close", onLeftClose);
-  right.addEventListener("close", onRightClose);
-  left.addEventListener("error", onLeftError);
-  right.addEventListener("error", onRightError);
+  try {
+    listeners.add(left, "message", onLeftMessage);
+    listeners.add(right, "message", onRightMessage);
+    listeners.add(left, "close", onLeftClose);
+    listeners.add(right, "close", onRightClose);
+    listeners.add(left, "error", onLeftError);
+    listeners.add(right, "error", onRightError);
 
-  if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
-    const leftClosed = left.readyState >= WEB_SOCKET_CLOSED;
-    const rightClosed = right.readyState >= WEB_SOCKET_CLOSED;
+    if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
+      const peers: WebSocketLike[] = [];
+      const failures: unknown[] = [];
+      for (const socket of [left, right]) {
+        try {
+          if (!(socket.readyState >= WEB_SOCKET_CLOSED)) {
+            peers.push(socket);
+          }
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      const closeOpenPeers = () =>
+        closeSockets(peers, 1000, () => sanitizeReason("peer closed"), failures);
+      // A readiness getter may already have stopped the bridge during startup.
+      if (stopped) {
+        closeOpenPeers();
+      } else {
+        stop(closeOpenPeers);
+      }
+    } else if (
+      left.readyState < WEB_SOCKET_CLOSING &&
+      right.readyState < WEB_SOCKET_CLOSING &&
+      options.canSendLeft
+    ) {
+      void revalidateControl();
+      if (!stopped && controlCheckIntervalMs > 0) {
+        controlTimer = setInterval(() => void revalidateControl(), controlCheckIntervalMs);
+      }
+    }
+  } catch (error) {
     stop();
-    if (!leftClosed) {
-      closePeer({ code: 1000, reason: "peer closed" }, left, sanitizeReason);
-    }
-    if (!rightClosed) {
-      closePeer({ code: 1000, reason: "peer closed" }, right, sanitizeReason);
-    }
-  } else if (
-    left.readyState < WEB_SOCKET_CLOSING &&
-    right.readyState < WEB_SOCKET_CLOSING &&
-    options.canSendLeft
-  ) {
-    void revalidateControl();
-    if (!stopped && controlCheckIntervalMs > 0) {
-      controlTimer = setInterval(() => void revalidateControl(), controlCheckIntervalMs);
-    }
+    throw error;
   }
 
   return {
@@ -302,29 +382,28 @@ export function sendOutputAcknowledgement(socket: WebSocketLike, bytes: number):
 }
 
 export async function normalizeWebSocketMessageData(data: unknown): Promise<WebSocketPayload> {
-  if (typeof data === "string" || data instanceof ArrayBuffer) {
+  if (typeof data === "string" || isArrayBuffer(data)) {
     return data;
   }
   if (ArrayBuffer.isView(data)) {
-    const copied = new Uint8Array(data.byteLength);
-    copied.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-    return copied.buffer;
+    return copyViewBytes(data).buffer;
   }
   if (typeof Blob !== "undefined" && data instanceof Blob) {
     return data.arrayBuffer();
   }
-  if (hasArrayBuffer(data)) {
-    return data.arrayBuffer();
+  const read = getArrayBufferReader(data);
+  if (read) {
+    return read();
   }
   return String(data);
 }
 
 function captureWebSocketMessageData(data: unknown): unknown {
-  if (data instanceof ArrayBuffer) {
-    return data.slice(0);
+  if (isArrayBuffer(data)) {
+    return new Uint8Array(new Uint8Array(data)).buffer;
   }
   if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)).buffer;
+    return copyViewBytes(data).buffer;
   }
   return data;
 }
@@ -343,12 +422,23 @@ function closePeer(
   }
 }
 
-function closePair(left: WebSocketLike, right: WebSocketLike, code: number, reason: string): void {
-  if (canClose(left)) {
-    safeClose(left, code, reason);
+function closeSockets(
+  sockets: WebSocketLike[],
+  code: number,
+  reason: () => string,
+  failures: unknown[] = [],
+): void {
+  for (const socket of sockets) {
+    try {
+      if (canClose(socket)) {
+        safeClose(socket, code, reason());
+      }
+    } catch (error) {
+      failures.push(error);
+    }
   }
-  if (canClose(right)) {
-    safeClose(right, code, reason);
+  if (failures.length > 0) {
+    throw failures[0];
   }
 }
 
