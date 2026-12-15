@@ -1228,6 +1228,36 @@ describe("attachLocalStdio", () => {
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
   });
 
+  it("preserves idle stdin after obtaining the terminal output iterator fails", async () => {
+    const stdin = new PassThrough();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    const failure = new Error("output unavailable");
+    await expect(
+      attachLocalStdio(
+        {
+          output: {
+            [Symbol.asyncIterator]() {
+              throw failure;
+            },
+          },
+          close: async () => {},
+        },
+        options,
+      ),
+    ).rejects.toBe(failure);
+    expect(stdin.readableFlowing).toBeNull();
+    const terminal = createFakeTerminalDuplex();
+    const attached = attachLocalStdio(terminal, options);
+    stdin.write(Buffer.from([7]));
+    await setImmediate();
+    expect(terminal.writes).toEqual([Uint8Array.of(7)]);
+    terminal.endOutput();
+    await attached;
+  });
+
   it("leaves an iterator alone when stdin capture fails", async () => {
     const stdin = new PassThrough();
     const error = new Error("unavailable flow state");

@@ -233,6 +233,7 @@ type AttachedInput = {
   previousRaw: boolean;
   previousFlowing: boolean | null;
   rawModeSet: boolean;
+  setupStarted: boolean;
 };
 
 const attachedInputs = new WeakMap<NodeJS.ReadStream, AttachedInput>();
@@ -269,6 +270,7 @@ function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
       previousRaw: stdin.isTTY ? stdin.isRaw : false,
       previousFlowing: stdin.readableFlowing,
       rawModeSet: false,
+      setupStarted: false,
     };
     attachedInputs.set(stdin, input);
     return input;
@@ -282,6 +284,9 @@ function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
     return;
   }
   try {
+    if (!input.setupStarted) {
+      return;
+    }
     const cleanup = new StdioCleanup();
     cleanup.run(() => {
       if (input.rawModeSet || (stdin.isTTY && stdin.isRaw !== input.previousRaw)) {
@@ -429,6 +434,7 @@ export async function attachLocalStdio(
     if (signal?.aborted) {
       return;
     }
+    input.setupStarted = true;
     if (stdin.isTTY) {
       stdin.setRawMode(true);
       input.rawModeSet = true;
