@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Reject session IDs whose code-unit count already exceeds the configured byte limit before allocating their UTF-8 encoding.
+
 - Ignore delayed frame conversions and queued socket callbacks from retired hub connections when a transport object is reused.
 
 - Detach hub event listeners from sockets after peer closure or connection replacement.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import protocol from "../protocol/terminal-v2.json";
 import { LibterminalError } from "../src/index.js";
 import {
@@ -19,6 +19,19 @@ import {
 const { vectors } = protocol;
 
 describe("terminal protocol v2", () => {
+  it("rejects oversized session IDs before allocating their UTF-8 encoding", () => {
+    const sessionId = "界".repeat(4097);
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      expect(() => encodeTerminalFrame({ type: TerminalMessageType.Ping, sessionId })).toThrow(
+        "session id exceeds 4096 bytes",
+      );
+      expect(encode).not.toHaveBeenCalledWith(sessionId);
+    } finally {
+      encode.mockRestore();
+    }
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(

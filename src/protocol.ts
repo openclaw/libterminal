@@ -74,9 +74,13 @@ export function encodeTerminalFrame(
   if (/[\uD800-\uDFFF]/u.test(sessionId)) {
     throw invalidFrame("terminal frame session id contains an unpaired surrogate");
   }
+  const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
+  // Valid UTF-8 uses at least one byte per UTF-16 code unit.
+  if (sessionId.length > maxSessionIdBytes) {
+    throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
+  }
   const sessionIdBytes = textEncoder.encode(sessionId);
   const payload = params.payload ?? new Uint8Array();
-  const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
 
   if (sessionIdBytes.byteLength > maxSessionIdBytes) {
