@@ -128,14 +128,16 @@ export function encodeTerminalFrame(
 export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimits): TerminalFrame {
   const maxFrameBytes = limits?.maxFrameBytes ?? DEFAULT_MAX_TERMINAL_FRAME_BYTES;
   const maxSessionIdBytes = limits?.maxSessionIdBytes ?? DEFAULT_MAX_SESSION_ID_BYTES;
-  if (data.byteLength > maxFrameBytes) {
+  const length = byteCount(data);
+  if (length > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
-  if (data.byteLength < 12) {
+  if (length < 12) {
     throw invalidFrame("terminal frame is shorter than its fixed header");
   }
 
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const bytes = fixedByteView(data, length);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, length);
   let offset = 0;
   if (view.getUint16(offset, true) !== TERMINAL_WS_MAGIC) {
     throw invalidFrame("terminal frame has invalid magic");
@@ -159,13 +161,13 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
   if (sessionIdLength > maxSessionIdBytes) {
     throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
   }
-  if (offset + sessionIdLength + 4 > data.byteLength) {
+  if (offset + sessionIdLength + 4 > length) {
     throw invalidFrame("terminal frame session id length exceeds frame length");
   }
 
   let sessionId: string;
   try {
-    sessionId = sessionIdDecoder.decode(data.subarray(offset, offset + sessionIdLength));
+    sessionId = sessionIdDecoder.decode(bytes.subarray(offset, offset + sessionIdLength));
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal frame session id is not UTF-8", {
       cause,
@@ -174,13 +176,13 @@ export function decodeTerminalFrame(data: Uint8Array, limits?: TerminalFrameLimi
   offset += sessionIdLength;
   const payloadLength = view.getUint32(offset, true);
   offset += 4;
-  if (offset + payloadLength !== data.byteLength) {
+  if (offset + payloadLength !== length) {
     throw invalidFrame("terminal frame payload length does not match frame length");
   }
   return {
     type,
     sessionId,
-    payload: data.subarray(offset, offset + payloadLength),
+    payload: bytes.subarray(offset, offset + payloadLength),
   };
 }
 
@@ -222,11 +224,16 @@ export function encodeSubscribePayload(params: {
   return payload;
 }
 
-export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
-  if (payload.byteLength !== 20) {
-    throw invalidFrame("terminal subscribe payload must be exactly 20 bytes");
+function controlView(payload: Uint8Array, size: number, name: string): DataView {
+  if (byteCount(payload) !== size) {
+    throw invalidFrame(`terminal ${name} payload must be exactly ${size} bytes`);
   }
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const bytes = fixedByteView(payload, size);
+  return new DataView(bytes.buffer, bytes.byteOffset, size);
+}
+
+export function decodeSubscribePayload(payload: Uint8Array): TerminalSubscribe {
+  const view = controlView(payload, 20, "subscribe");
   const decoded = {
     flags: view.getUint32(0, true),
     snapshotMinIntervalMs: view.getUint32(4, true),
@@ -251,10 +258,7 @@ export function encodeResizePayload(size: TerminalSize): Uint8Array {
 }
 
 export function decodeResizePayload(payload: Uint8Array): TerminalSize {
-  if (payload.byteLength !== 8) {
-    throw invalidFrame("terminal resize payload must be exactly 8 bytes");
-  }
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const view = controlView(payload, 8, "resize");
   return assertTerminalSize({
     columns: view.getUint32(0, true),
     rows: view.getUint32(4, true),
@@ -269,10 +273,7 @@ export function encodeAckPayload(bytes: number): Uint8Array {
 }
 
 export function decodeAckPayload(payload: Uint8Array): number {
-  if (payload.byteLength !== 4) {
-    throw invalidFrame("terminal acknowledgement payload must be exactly 4 bytes");
-  }
-  return new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getUint32(0, true);
+  return controlView(payload, 4, "acknowledgement").getUint32(0, true);
 }
 
 export function encodeJsonPayload(value: unknown): Uint8Array {

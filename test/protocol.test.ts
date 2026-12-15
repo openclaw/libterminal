@@ -77,6 +77,44 @@ describe("terminal protocol v2", () => {
     expect(rows).not.toHaveBeenCalled();
   });
 
+  it("decodes the actual view and preserves payload aliasing", () => {
+    const frame = encodeTerminalFrame({
+      type: TerminalMessageType.Output,
+      sessionId: "ab",
+      payload: Uint8Array.of(42),
+    });
+    const block = new Uint8Array(frame.length + 8);
+    block.set(frame, 4);
+    const input = block.subarray(4, 4 + frame.length);
+    Object.defineProperties(input, {
+      byteOffset: { value: 0 },
+      buffer: { value: new ArrayBuffer(0) },
+      subarray: { value: () => Uint8Array.of(99) },
+    });
+    const decoded = decodeTerminalFrame(input);
+    expect(decoded.sessionId).toBe("ab");
+    expect(decoded.payload).toEqual(Uint8Array.of(42));
+    decoded.payload[0] = 21;
+    expect(input.at(-1)).toBe(21);
+  });
+
+  it("rejects trailing bytes even when an instance reports the expected size", () => {
+    const frame = encodeTerminalFrame({ type: TerminalMessageType.Ping });
+    const trailing = new Uint8Array(frame.length + 1);
+    trailing.set(frame);
+    Object.defineProperty(trailing, "byteLength", { value: frame.length });
+    expect(tryDecodeTerminalFrame(trailing)).toBeNull();
+    for (const [size, decode] of [
+      [4, decodeAckPayload],
+      [8, decodeResizePayload],
+      [20, decodeSubscribePayload],
+    ] as const) {
+      const data = new Uint8Array(size + 1);
+      Object.defineProperty(data, "byteLength", { value: size });
+      expect(() => decode(data)).toThrowError(expect.objectContaining({ code: "invalid_frame" }));
+    }
+  });
+
   it("writes the actual payload extent even when a typed array shadows its length", () => {
     const payload = Uint8Array.of(42, 43);
     Object.defineProperties(payload, { length: { value: 1 }, byteLength: { value: 1 } });
