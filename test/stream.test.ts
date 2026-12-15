@@ -4,6 +4,30 @@ import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stre
 import { terminalBytes as bytes, terminalText as text } from "../src/testing.js";
 
 describe("BoundedReplayBuffer", () => {
+  it("retains the same suffix across every partition of a short byte stream", () => {
+    const input = Uint8Array.of(0, 1, 2, 253, 254, 255);
+    for (let capacity = 0; capacity <= input.length + 1; capacity++) {
+      for (let cuts = 0; cuts < 1 << (input.length - 1); cuts++) {
+        const replay = new BoundedReplayBuffer(capacity);
+        let start = 0;
+        for (let end = 1; end <= input.length; end++) {
+          if (end === input.length || (cuts & (1 << (end - 1))) !== 0) {
+            const chunk = Buffer.from(input.subarray(start, end));
+            replay.append(chunk);
+            chunk.fill(42);
+            const snapshot = replay.snapshot();
+            expect(Buffer.concat(snapshot)).toEqual(
+              Buffer.from(input.subarray(Math.max(0, end - capacity), end)),
+            );
+            expect(replay.byteLength).toBe(Math.min(capacity, end));
+            for (const retained of snapshot) retained.fill(99);
+            start = end;
+          }
+        }
+      }
+    }
+  });
+
   it.each([4, 6, 8])("owns Buffer input and snapshots with a %i-byte limit", (limit) => {
     const replay = new BoundedReplayBuffer(limit);
     const source = Buffer.from("_abcdef_").subarray(1, 7);
