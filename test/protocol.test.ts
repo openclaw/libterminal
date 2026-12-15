@@ -84,6 +84,34 @@ describe("terminal protocol v2", () => {
     expect([...decodeTerminalFrame(frame).payload]).toEqual([42, 43]);
   });
 
+  it("copies the framed extent when a shared backing buffer grows before the copy", () => {
+    const GrowableBuffer: new (
+      bytes: number,
+      options: { maxByteLength: number },
+    ) => SharedArrayBuffer = SharedArrayBuffer;
+    const shared = new GrowableBuffer(3, { maxByteLength: 8 });
+    const payload = new Uint8Array(shared, 1);
+    payload.set([42, 43]);
+    const copy = vi.spyOn(Uint8Array.prototype, "set").mockImplementationOnce(function (
+      this: Uint8Array,
+      bytes,
+      offset,
+    ) {
+      copy.mockRestore();
+      if (!("grow" in shared) || typeof shared.grow !== "function") {
+        throw new Error("expected growable shared memory");
+      }
+      shared.grow(8);
+      this.set(bytes, offset);
+    });
+    try {
+      const frame = encodeTerminalFrame({ type: TerminalMessageType.Output, payload });
+      expect([...decodeTerminalFrame(frame).payload]).toEqual([42, 43]);
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
   it("matches the canonical output and ping frame vectors", () => {
     expect(
       hex(

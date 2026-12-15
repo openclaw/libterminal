@@ -56,9 +56,18 @@ export type TerminalSubscribe = {
 };
 
 // TypedArray.set copies the internal element count even if an instance shadows length.
+const typedArray = Reflect.getPrototypeOf(Uint8Array.prototype)!;
 const elementCount: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
-  Reflect.getPrototypeOf(Uint8Array.prototype)!,
+  typedArray,
   "length",
+)!;
+const backingBuffer: TypedPropertyDescriptor<ArrayBufferLike> = Object.getOwnPropertyDescriptor(
+  typedArray,
+  "buffer",
+)!;
+const byteOffset: TypedPropertyDescriptor<number> = Object.getOwnPropertyDescriptor(
+  typedArray,
+  "byteOffset",
 )!;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -119,7 +128,13 @@ export function encodeTerminalFrame(
   offset += sessionIdBytes.length;
   view.setUint32(offset, payloadLength, true);
   offset += 4;
-  frame.set(payload, offset);
+  // A length-tracking view can grow on another thread between framing and copying.
+  const fixedPayload = new Uint8Array(
+    backingBuffer.get!.call(payload),
+    byteOffset.get!.call(payload),
+    payloadLength,
+  );
+  frame.set(fixedPayload, offset);
   return frame;
 }
 
