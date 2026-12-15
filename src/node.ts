@@ -228,6 +228,70 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   };
 }
 
+type AttachedInput = {
+  attachments: number;
+  previousRaw: boolean;
+  previousFlowing: boolean | null;
+  rawModeSet: boolean;
+};
+
+const attachedInputs = new WeakMap<NodeJS.ReadStream, AttachedInput>();
+
+function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
+  const current = attachedInputs.get(stdin);
+  if (current) {
+    current.attachments++;
+    return current;
+  }
+  const input = {
+    attachments: 1,
+    previousRaw: stdin.isTTY ? stdin.isRaw : false,
+    previousFlowing: stdin.readableFlowing,
+    rawModeSet: false,
+  };
+  attachedInputs.set(stdin, input);
+  return input;
+}
+
+function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
+  if (--input.attachments > 0) {
+    return;
+  }
+  try {
+    let rawFailure: { error: unknown } | undefined;
+    try {
+      if (input.rawModeSet || (stdin.isTTY && stdin.isRaw !== input.previousRaw)) {
+        stdin.setRawMode(input.previousRaw);
+        if (input.attachments > 0 && stdin.isTTY && !stdin.isRaw) {
+          stdin.setRawMode(true);
+        }
+      }
+    } catch (error) {
+      rawFailure = { error };
+    }
+    // Stream callbacks can synchronously attach another terminal during restoration.
+    if (input.attachments === 0 && input.previousFlowing !== true) {
+      try {
+        stdin.pause();
+        if (input.attachments > 0 && stdin.isTTY && !stdin.readableFlowing) {
+          stdin.resume();
+        }
+      } catch (error) {
+        if (!rawFailure) {
+          throw error;
+        }
+      }
+    }
+    if (rawFailure) {
+      throw rawFailure.error;
+    }
+  } finally {
+    if (input.attachments === 0) {
+      attachedInputs.delete(stdin);
+    }
+  }
+}
+
 export async function attachLocalStdio(
   terminal: TerminalDuplex,
   options?: AttachLocalStdioOptions,
@@ -239,8 +303,6 @@ export async function attachLocalStdio(
   const stdin = options?.stdin ?? process.stdin;
   const stdout = options?.stdout ?? process.stdout;
   const output = terminal.output[Symbol.asyncIterator]();
-  const previousRaw = stdin.isTTY ? stdin.isRaw : false;
-  const previousFlowing = stdin.readableFlowing;
   const failure = new AbortController();
   const interrupted = options?.signal
     ? AbortSignal.any([options.signal, failure.signal])
@@ -304,29 +366,7 @@ export async function attachLocalStdio(
     stdout.off("close", releasePendingOutputError);
   }
 
-  let rawModeSet = false;
-  const restoreInput = () => {
-    let rawFailure: { error: unknown } | undefined;
-    try {
-      if (rawModeSet || (stdin.isTTY && stdin.isRaw !== previousRaw)) {
-        stdin.setRawMode(previousRaw);
-      }
-    } catch (error) {
-      rawFailure = { error };
-    }
-    if (previousFlowing !== true) {
-      try {
-        stdin.pause();
-      } catch (error) {
-        if (!rawFailure) {
-          throw error;
-        }
-      }
-    }
-    if (rawFailure) {
-      throw rawFailure.error;
-    }
-  };
+  const input = retainInput(stdin);
   let outputCompleted = false;
   let pendingOutput: Promise<void> | undefined;
   try {
@@ -337,7 +377,7 @@ export async function attachLocalStdio(
     options?.signal?.addEventListener("abort", abort, { once: true });
     if (stdin.isTTY) {
       stdin.setRawMode(true);
-      rawModeSet = true;
+      input.rawModeSet = true;
       stdin.resume();
     }
     stdin.on("data", writeInput);
@@ -395,7 +435,7 @@ export async function attachLocalStdio(
       stopped.dispose();
       aborted?.dispose();
       options?.signal?.removeEventListener("abort", abort);
-      restoreInput();
+      releaseInput(stdin, input);
     }
   }
 }

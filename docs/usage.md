@@ -158,8 +158,9 @@ const terminal = await spawnLocalPty({
 await attachLocalStdio(terminal);
 ```
 
-PTY output queues are bounded by default. Raw stdin mode is restored when the
-session ends, errors, or aborts.
+PTY output queues are bounded by default. Attachments that share stdin each
+receive its input. When the last attachment ends, errors, or aborts, it restores
+the original raw mode and pauses stdin if it was initially paused or idle.
 
 Stdio input bytes are copied when received, before queued terminal writes, so
 input producers can immediately reuse their buffers.

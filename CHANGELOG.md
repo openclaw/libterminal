@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep shared stdin in raw mode and flowing until its last terminal attachment ends.
+
 - Restore stdin flow even when a terminal rejects raw mode restoration.
 
 - Read the initial renderer size once when opening a Ghostty terminal.

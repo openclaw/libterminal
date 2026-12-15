@@ -11,7 +11,7 @@ import {
   type DisposableLike,
   type PtyDriver,
 } from "../src/node.js";
-import { collectTerminalOutput, terminalText } from "../src/testing.js";
+import { collectTerminalOutput, createFakeTerminalDuplex, terminalText } from "../src/testing.js";
 
 describe("spawnLocalPty", () => {
   it("preserves an explicit null abort reason before spawning", async () => {
@@ -1079,6 +1079,80 @@ describe("attachLocalStdio", () => {
     ).rejects.toThrow("return failed");
     expect(rawModes).toEqual([true, false]);
     expect(removed).toEqual(["stdin:data", "stdin:error", "stdout:resize"]);
+  });
+
+  it.each([0, 1])("keeps shared stdin active when attachment %i finishes first", async (first) => {
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(raw: boolean) {
+        this.isRaw = raw;
+      },
+    });
+    stdin.pause();
+    const terminals = [createFakeTerminalDuplex(), createFakeTerminalDuplex()] as const;
+    const attachments = terminals.map((terminal) =>
+      attachLocalStdio(terminal, {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+      }),
+    );
+    stdin.write(Buffer.from([1]));
+    await setImmediate();
+    const [finished, survivor] = first === 0 ? ([0, 1] as const) : ([1, 0] as const);
+    terminals[finished].endOutput();
+    await attachments[finished];
+    expect(stdin.isRaw).toBe(true);
+    expect(stdin.readableFlowing).toBe(true);
+    stdin.write(Buffer.from([2]));
+    await setImmediate();
+    expect(terminals[finished].writes).toEqual([Uint8Array.of(1)]);
+    expect(terminals[survivor].writes).toEqual([Uint8Array.of(1), Uint8Array.of(2)]);
+    terminals[survivor].endOutput();
+    await attachments[survivor];
+    expect(stdin.isRaw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("error")).toBe(0);
+  });
+
+  it.each(["raw", "pause"])("preserves a new attachment started by %s cleanup", async (step) => {
+    const first = createFakeTerminalDuplex();
+    const next = createFakeTerminalDuplex();
+    let onRestore: (() => void) | undefined;
+    let attached: Promise<void> | undefined;
+    const stdin = Object.assign(new PassThrough(), {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(raw: boolean) {
+        if (!raw && step === "raw") {
+          onRestore?.();
+        }
+        this.isRaw = raw;
+      },
+    });
+    stdin.pause();
+    const options = {
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout: new PassThrough() as unknown as NodeJS.WriteStream,
+    };
+    const previous = attachLocalStdio(first, options);
+    onRestore = () => {
+      onRestore = undefined;
+      attached = attachLocalStdio(next, options);
+    };
+    if (step === "pause") {
+      stdin.once("pause", onRestore);
+    }
+    first.endOutput();
+    await previous;
+    expect(attached).toBeDefined();
+    expect(stdin.isRaw).toBe(true);
+    expect(stdin.readableFlowing).toBe(true);
+    next.endOutput();
+    await attached;
+    expect(stdin.isRaw).toBe(false);
+    expect(stdin.readableFlowing).toBe(false);
   });
 
   it.each([false, true])(
