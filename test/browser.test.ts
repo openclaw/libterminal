@@ -501,14 +501,15 @@ describe("attachTerminalStream", () => {
     "releases the iterator and abort listener on setup failure with a %s return",
     async (cleanup) => {
       const signal = new AbortController().signal;
-      const add = signal.addEventListener.bind(signal);
-      const remove = signal.removeEventListener.bind(signal);
+      const target: EventTarget = signal;
+      const add = target.addEventListener.bind(target);
+      const remove = target.removeEventListener.bind(target);
       const cause = new Error("listener installation failed");
-      signal.addEventListener = (...args) => {
+      target.addEventListener = (...args) => {
         add(...args);
         throw cause;
       };
-      signal.removeEventListener = (...args) => {
+      target.removeEventListener = (...args) => {
         remove(...args);
         throw new Error("listener removal failed");
       };
