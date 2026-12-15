@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Remove the renderer abort listener from its original signal and release renderer handles even if listener removal fails.
+
 - Settle pending WebSocket control checks on close so an unresolved verifier cannot keep queued input or bridge completion waiting.
 
 - Ignore retained PTY data and abort listeners after setup fails, so a later abort cannot kill the child twice.

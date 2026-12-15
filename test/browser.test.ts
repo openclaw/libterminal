@@ -52,6 +52,32 @@ describe("createGhosttyTerminal", () => {
     expect(resize).not.toHaveBeenCalled();
   });
 
+  it("removes the listener from its original signal and releases handles after removal fails", async () => {
+    const signal = new AbortController().signal;
+    const replacement = new AbortController().signal;
+    const failure = new Error("removal failed");
+    const remove = vi.spyOn(signal, "removeEventListener").mockImplementation(() => {
+      throw failure;
+    });
+    const wrongRemove = vi.spyOn(replacement, "removeEventListener");
+    const release = vi.fn();
+    class Terminal extends TestGhosttyTerminal {
+      dispose = release;
+    }
+    const options = {
+      parent: {} as HTMLElement,
+      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      signal,
+    };
+    const controller = await createGhosttyTerminal(options);
+    options.signal = replacement;
+    expect(() => controller.dispose()).toThrow(failure);
+    controller.dispose();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(wrongRemove).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it.each(["dispose", "startup"])(
     "releases every renderer handle after a %s failure",
     async (when) => {

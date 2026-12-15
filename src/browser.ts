@@ -154,7 +154,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
-  private abortListener?: () => void;
+  private abortSubscription?: IDisposable;
   private disposed = false;
   private currentReadOnly: boolean;
   private readonly disposeController = new AbortController();
@@ -214,10 +214,11 @@ class BrowserTerminalController implements GhosttyTerminalController {
     }
     const signal = this.options.signal;
     if (signal) {
-      this.abortListener = () => this.dispose();
-      signal.addEventListener("abort", this.abortListener, { once: true });
+      const abort = () => this.dispose();
+      this.abortSubscription = { dispose: () => signal.removeEventListener("abort", abort) };
+      signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) {
-        this.abortListener();
+        abort();
       }
     }
   }
@@ -268,12 +269,11 @@ class BrowserTerminalController implements GhosttyTerminalController {
     }
     this.disposed = true;
     this.disposeController.abort("terminal disposed");
-    if (this.abortListener) {
-      this.options.signal?.removeEventListener("abort", this.abortListener);
-      this.abortListener = undefined;
-    }
+    const abortSubscription = this.abortSubscription;
+    this.abortSubscription = undefined;
     let firstFailure: { error: unknown } | undefined;
     for (const handle of [
+      abortSubscription,
       this.inputSubscription,
       this.resizeSubscription,
       this.fitAddon,
