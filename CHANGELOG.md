@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Read blob-like WebSocket payload methods once and call them with their original receiver.
+
 - Release the fit addon and terminal when loading the addon or opening the renderer fails.
 
 - Remove the renderer abort listener from its original signal and release renderer handles even if listener removal fails.

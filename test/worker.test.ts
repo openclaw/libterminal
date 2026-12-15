@@ -558,6 +558,20 @@ describe("Worker message helpers", () => {
     expect((result as ArrayBuffer).byteLength).toBe(0);
   });
 
+  it("calls a blob-like method obtained from a one-shot accessor", async () => {
+    const buffer = Uint8Array.of(42).buffer;
+    const data = {
+      get arrayBuffer() {
+        Reflect.deleteProperty(this, "arrayBuffer");
+        return function (this: unknown) {
+          expect(this).toBe(data);
+          return Promise.resolve(buffer);
+        };
+      },
+    };
+    await expect(normalizeWebSocketMessageData(data)).resolves.toBe(buffer);
+  });
+
   it("normalizes views without leaking unrelated backing-buffer bytes", async () => {
     const backing = Uint8Array.from([1, 2, 3, 4]);
     const normalized = await normalizeWebSocketMessageData(backing.subarray(1, 3));

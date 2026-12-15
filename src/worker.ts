@@ -1,4 +1,4 @@
-import { copyViewBytes, hasArrayBuffer, isArrayBuffer } from "./bytes.js";
+import { copyViewBytes, getArrayBufferReader, isArrayBuffer } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 import { SocketListeners } from "./socket-listeners.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
@@ -376,8 +376,9 @@ export async function normalizeWebSocketMessageData(data: unknown): Promise<WebS
   if (typeof Blob !== "undefined" && data instanceof Blob) {
     return data.arrayBuffer();
   }
-  if (hasArrayBuffer(data)) {
-    return data.arrayBuffer();
+  const read = getArrayBufferReader(data);
+  if (read) {
+    return read();
   }
   return String(data);
 }

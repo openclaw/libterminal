@@ -916,13 +916,16 @@ describe("TerminalHubClient", () => {
         }),
       ).buffer;
       const source = kind === "Buffer" ? Buffer.from(buffer) : new Uint8Array(buffer);
-      socket.receive(
-        kind === "Buffer"
-          ? source
-          : kind === "ArrayBuffer"
-            ? buffer
-            : { arrayBuffer: async () => buffer },
-      );
+      const blobLike = {
+        get arrayBuffer() {
+          Reflect.deleteProperty(this, "arrayBuffer");
+          return function (this: unknown) {
+            expect(this).toBe(blobLike);
+            return Promise.resolve(buffer);
+          };
+        },
+      };
+      socket.receive(kind === "Buffer" ? source : kind === "ArrayBuffer" ? buffer : blobLike);
       await vi.waitFor(() => expect(frames).toHaveLength(1));
       source.fill(120);
       expect(new TextDecoder().decode(frames[0])).toBe("safe");

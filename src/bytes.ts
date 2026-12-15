@@ -120,13 +120,12 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   }
 }
 
-export function hasArrayBuffer(value: unknown): value is { arrayBuffer(): Promise<ArrayBuffer> } {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    "arrayBuffer" in value &&
-    typeof value.arrayBuffer === "function"
-  );
+export function getArrayBufferReader(value: unknown): (() => Promise<ArrayBuffer>) | undefined {
+  if (value === null || typeof value !== "object" || !("arrayBuffer" in value)) {
+    return undefined;
+  }
+  const read = value.arrayBuffer;
+  return typeof read === "function" ? () => Reflect.apply(read, value, []) : undefined;
 }
 
 export function concatenateBytes(chunks: readonly Uint8Array[], byteLength: number): Uint8Array {
