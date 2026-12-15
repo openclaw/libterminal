@@ -123,27 +123,79 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       terminal.kill(signal);
     }
   };
-  const dataSubscription = terminal.onData((data) => {
-    const bytes = textEncoder.encode(data);
-    const droppedBytes = output.enqueue(bytes, "drop-oldest");
-    if (droppedBytes > 0) {
-      options.onOutputDrop?.(droppedBytes);
-    }
-    options.onOutput?.(bytes.slice());
-  });
-  const { promise: exit, resolve: resolveExit } = Promise.withResolvers<TerminalExit>();
-  const exitSubscription = terminal.onExit(({ exitCode, signal }) => {
-    inputClosed = true;
-    output.close();
-    resolveExit({ code: exitCode, signal: signal ?? null });
+  let dataSubscription: DisposableLike | undefined;
+  let exitSubscription: DisposableLike | undefined;
+  let observedExit: TerminalExit | undefined;
+  let resolveExit!: (event: TerminalExit) => void;
+  let rejectExit!: (error: unknown) => void;
+  const exit = new Promise<TerminalExit>((resolve, reject) => {
+    resolveExit = resolve;
+    rejectExit = reject;
   });
   const abort = () => kill();
-  options.signal?.addEventListener("abort", abort, { once: true });
-  void exit.then(() => {
+  const disposeSubscriptions = () => {
+    try {
+      dataSubscription?.dispose();
+    } finally {
+      exitSubscription?.dispose();
+    }
+  };
+  const settleExit = () => {
+    // A synchronous exit is settled once onExit hands back its disposable.
+    if (!observedExit || !exitSubscription) {
+      return;
+    }
     options.signal?.removeEventListener("abort", abort);
-    dataSubscription.dispose();
-    exitSubscription.dispose();
-  });
+    try {
+      disposeSubscriptions();
+      resolveExit(observedExit);
+    } catch (error) {
+      rejectExit(error);
+    }
+  };
+  try {
+    dataSubscription = terminal.onData((data) => {
+      if (observedExit) {
+        return;
+      }
+      const bytes = textEncoder.encode(data);
+      const droppedBytes = output.enqueue(bytes, "drop-oldest");
+      if (droppedBytes > 0) {
+        options.onOutputDrop?.(droppedBytes);
+      }
+      options.onOutput?.(bytes.slice());
+    });
+    exitSubscription = terminal.onExit(({ exitCode, signal }) => {
+      if (observedExit) {
+        return;
+      }
+      observedExit = { code: exitCode, signal: signal ?? null };
+      inputClosed = true;
+      output.close();
+      settleExit();
+    });
+    if (observedExit) {
+      settleExit();
+    } else if (options.signal?.aborted) {
+      abort();
+    } else {
+      options.signal?.addEventListener("abort", abort, { once: true });
+    }
+  } catch (error) {
+    try {
+      disposeSubscriptions();
+    } catch {
+      // Preserve the registration failure.
+    }
+    if (!observedExit) {
+      try {
+        terminal.kill();
+      } catch {
+        // The driver may already have lost the child.
+      }
+    }
+    throw error;
+  }
 
   return {
     output,

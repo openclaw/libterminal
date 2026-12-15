@@ -118,6 +118,68 @@ describe("spawnLocalPty", () => {
     expect(exitDispose).toHaveBeenCalledOnce();
   });
 
+  it("ignores data emitted after exit in the same turn", async () => {
+    const driver = new FakePtyDriver();
+    const onOutput = vi.fn();
+    const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver, onOutput });
+    driver.emitExit(0, 0);
+    driver.emitData("late");
+    expect(onOutput).not.toHaveBeenCalled();
+    expect(await collectTerminalOutput(session.output)).toEqual([]);
+    await session.exit;
+  });
+
+  it("releases both PTY subscriptions if data disposal fails", async () => {
+    const driver = new FakePtyDriver();
+    const pty = driver.spawn();
+    const failure = new Error("data disposal failed");
+    const exitDispose = vi.fn();
+    const session = await spawnLocalPty({
+      command: "sh",
+      cwd: "/workspace",
+      driver: {
+        spawn: () => ({
+          ...pty,
+          onData: () => ({
+            dispose: () => {
+              throw failure;
+            },
+          }),
+          onExit: (listener) => {
+            pty.onExit(listener);
+            return { dispose: exitDispose };
+          },
+        }),
+      },
+    });
+    driver.emitExit(0, 0);
+    await expect(session.exit).rejects.toBe(failure);
+    expect(exitDispose).toHaveBeenCalledOnce();
+  });
+
+  it("releases the child when exit registration fails", async () => {
+    const fake = new FakePtyDriver();
+    const dataDispose = vi.fn();
+    const failure = new Error("exit registration failed");
+    await expect(
+      spawnLocalPty({
+        command: "sh",
+        cwd: "/workspace",
+        driver: {
+          spawn: () => ({
+            ...fake.spawn(),
+            onData: () => ({ dispose: dataDispose }),
+            onExit: () => {
+              throw failure;
+            },
+          }),
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(dataDispose).toHaveBeenCalledOnce();
+    expect(fake.kills).toEqual([undefined]);
+  });
+
   it("bounds queued PTY output and preserves split UTF-8 input", async () => {
     const fake = new FakePtyDriver();
     const dropped: number[] = [];
