@@ -66,24 +66,24 @@ export type GhosttyTerminalController = {
 };
 
 const textEncoder = new TextEncoder();
-const runtimeCache = new Map<string, Promise<GhosttyRuntime>>();
+const runtimeCache = new Map<string | undefined, Promise<GhosttyRuntime>>();
 
 export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promise<GhosttyRuntime> {
   if (options?.module) {
     return loadRuntimeFromModule(options.module, options.wasmUrl);
   }
-  const cacheKey = options?.wasmUrl ?? "<default>";
+  const cacheKey = options?.wasmUrl;
   let runtime = runtimeCache.get(cacheKey);
   if (!runtime) {
-    runtime = import("ghostty-web").then((module) =>
-      loadRuntimeFromModule(module, options?.wasmUrl),
-    );
+    runtime = import("ghostty-web").then((module) => loadRuntimeFromModule(module, cacheKey));
     runtimeCache.set(cacheKey, runtime);
   }
   try {
     return await runtime;
   } catch (cause) {
-    runtimeCache.delete(cacheKey);
+    if (runtimeCache.get(cacheKey) === runtime) {
+      runtimeCache.delete(cacheKey);
+    }
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty browser runtime", {
       cause,
     });
