@@ -502,14 +502,17 @@ describe("BatchPublisher", () => {
     vi.useFakeTimers();
     const sink = vi.fn(async (_batch: Uint8Array) => {});
     const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
-    const delivered = Promise.withResolvers<void>();
+    let finish!: () => void;
+    const delivered = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const flush = publisher.flush.bind(publisher);
     const override = vi
       .spyOn(publisher, "flush")
-      .mockImplementationOnce(() => delivered.promise)
+      .mockImplementationOnce(() => delivered)
       .mockImplementationOnce(async () => {
         await flush();
-        delivered.resolve();
+        finish();
       });
     try {
       publisher.write(Uint8Array.of(7));
@@ -520,7 +523,7 @@ describe("BatchPublisher", () => {
       expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(7));
       expect(vi.getTimerCount()).toBe(0);
     } finally {
-      delivered.resolve();
+      finish();
       vi.useRealTimers();
     }
   });
