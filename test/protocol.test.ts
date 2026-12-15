@@ -73,9 +73,9 @@ describe("terminal protocol v2", () => {
   it.each(["\ud800", "\udfff", "s\ud800x", "\ud800\ud800", "🦊\udc00"])(
     "rejects session IDs that UTF-8 cannot preserve",
     (sessionId) => {
-      expect(() => encodeTerminalFrame({ type: TerminalMessageType.Input, sessionId })).toThrowError(
-        expect.objectContaining<Partial<LibterminalError>>({ code: "invalid_frame" }),
-      );
+      expect(() =>
+        encodeTerminalFrame({ type: TerminalMessageType.Input, sessionId }),
+      ).toThrowError(expect.objectContaining<Partial<LibterminalError>>({ code: "invalid_frame" }));
     },
   );
 
