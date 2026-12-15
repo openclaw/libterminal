@@ -374,7 +374,17 @@ export async function attachLocalStdio(
     }
   };
   const stopped = new AbortWaiter(interrupted);
-  const aborted = signal && new AbortWaiter(signal);
+  let aborted: AbortWaiter | undefined;
+  try {
+    aborted = signal && new AbortWaiter(signal);
+  } catch (error) {
+    try {
+      stopped.dispose();
+    } catch {
+      // Preserve the failure that prevented the attachment.
+    }
+    throw error;
+  }
   const isInterrupted = () => {
     if (firstFailure && interrupted.reason === firstFailure) {
       throw firstFailure.error;

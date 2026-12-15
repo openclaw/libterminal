@@ -396,6 +396,32 @@ describe("spawnLocalPty", () => {
 });
 
 describe("attachLocalStdio", () => {
+  it("releases the interruption waiter if external abort registration fails", async ({
+    onTestFinished,
+  }) => {
+    const signal = new AbortController().signal;
+    const interrupted = new AbortController().signal;
+    const any = vi.spyOn(AbortSignal, "any").mockReturnValueOnce(interrupted);
+    onTestFinished(() => any.mockRestore());
+    const cause = new Error("abort registration failed");
+    signal.addEventListener = () => {
+      throw cause;
+    };
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    await expect(
+      attachLocalStdio(createFakeTerminalDuplex(), {
+        signal,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+      }),
+    ).rejects.toBe(cause);
+    expect(any).toHaveBeenCalledOnce();
+    expect(getEventListeners(interrupted, "abort")).toHaveLength(0);
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdout.listenerCount("resize")).toBe(0);
+  });
+
   it.each([1, 2, 3, 4, 5, 6])(
     "starts no stdout write after abort at microtask %i",
     async (delay) => {
