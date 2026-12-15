@@ -51,7 +51,7 @@ export class TerminalHubClient {
   private readonly options: TerminalHubClientOptions;
   private socket: TerminalHubWebSocket | undefined;
   private detachSocket?: () => void;
-  private deferClose?: (code: number, reason: string) => void;
+  private setupRequests?: Array<() => void>;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByCaller = false;
 
@@ -64,6 +64,10 @@ export class TerminalHubClient {
   }
 
   connect(): void {
+    if (this.setupRequests) {
+      this.setupRequests.push(() => this.connect());
+      return;
+    }
     this.closedByCaller = false;
     if (this.socket && this.socket.readyState < WEB_SOCKET_CLOSING) {
       return;
@@ -83,10 +87,8 @@ export class TerminalHubClient {
     const isCurrent = () => this.detachSocket === detach;
     this.socket = socket;
     this.detachSocket = detach;
-    let pendingClose: { code: number; reason: string } | undefined;
-    this.deferClose = (code, reason) => {
-      pendingClose ??= { code, reason };
-    };
+    const requests: Array<() => void> = [];
+    this.setupRequests = requests;
     const acceptsMessages = () => isCurrent() && !this.closedByCaller;
     let messageQueue = Promise.resolve();
     const enqueueMessage = (task: () => Promise<void>) => {
@@ -103,16 +105,9 @@ export class TerminalHubClient {
       try {
         listeners.add(socket, "close", this.handleClose(isCurrent));
       } finally {
-        if (isCurrent()) {
-          this.deferClose = undefined;
-        }
         previous?.();
       }
       if (!isCurrent()) {
-        return;
-      }
-      if (pendingClose) {
-        this.close(pendingClose.code, pendingClose.reason);
         return;
       }
       socket.binaryType = "arraybuffer";
@@ -129,6 +124,11 @@ export class TerminalHubClient {
         safeClose(socket, 1011, "terminal hub setup failed", (cause) => this.reportError(cause));
       }
       throw error;
+    } finally {
+      this.setupRequests = undefined;
+      for (const request of requests) {
+        request();
+      }
     }
   }
 
@@ -153,8 +153,8 @@ export class TerminalHubClient {
   close(code = 1000, reason = "terminal hub closed"): void {
     this.closedByCaller = true;
     this.clearReconnectTimer();
-    if (this.deferClose) {
-      this.deferClose(code, reason);
+    if (this.setupRequests) {
+      this.setupRequests.push(() => this.close(code, reason));
       return;
     }
     const socket = this.socket;
@@ -205,7 +205,6 @@ export class TerminalHubClient {
         return;
       }
       const detach = this.detachSocket;
-      this.deferClose = undefined;
       this.detachSocket = undefined;
       this.socket = undefined;
       detach?.();

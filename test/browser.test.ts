@@ -558,6 +558,37 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it.each(["reconnect", "close failure"] as const)(
+    "finishes hub setup before honoring a reentrant %s",
+    (mode) => {
+      const socket = new TestTerminalHubSocket();
+      const next = new TestTerminalHubSocket();
+      const factory = vi.fn().mockReturnValueOnce(socket).mockReturnValueOnce(next);
+      const client = new TerminalHubClient({ url: "ws://example.test", socketFactory: factory });
+      const add = socket.addEventListener.bind(socket);
+      if (mode === "close failure") {
+        socket.close = () => {
+          throw new Error("host refused close");
+        };
+      }
+      socket.addEventListener = (type, listener) => {
+        if (type === "close") {
+          client.close();
+          if (mode === "reconnect") {
+            client.connect();
+          }
+        }
+        add(type, listener);
+      };
+      client.connect();
+      const current = mode === "reconnect" ? next : socket;
+      expect(factory).toHaveBeenCalledTimes(mode === "reconnect" ? 2 : 1);
+      current.open();
+      expect(client.isOpen).toBe(true);
+      expect(current.listenerCount).toBe(4);
+    },
+  );
+
   it.each(["close", "message", "old remover"] as const)(
     "delivers a caller close during replacement %s registration",
     (slot) => {
