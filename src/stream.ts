@@ -335,6 +335,7 @@ export class BatchPublisher {
       .then(() => this.sink(batch))
       .catch((error: unknown) => {
         this.stopped = true;
+        this.detachAbort();
         this.dropBufferedChunks();
         throw error;
       });

@@ -367,6 +367,22 @@ describe("BatchPublisher", () => {
     },
   );
 
+  it("detaches the abort listener when the sink fails", async () => {
+    const abort = new AbortController();
+    const removed = vi.spyOn(abort.signal, "removeEventListener");
+    const failure = new Error("sink failed");
+    const batch = new BatchPublisher(
+      async () => {
+        throw failure;
+      },
+      { signal: abort.signal },
+    );
+
+    batch.write(Uint8Array.of(42));
+    await expect(batch.flush()).rejects.toBe(failure);
+    expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
+  });
+
   it("reports one sink failure when a second batch is queued behind it", async () => {
     const errors: unknown[] = [];
     let rejectSink!: (error: unknown) => void;
