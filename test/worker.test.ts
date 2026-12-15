@@ -256,6 +256,64 @@ describe("bridgeWebSockets", () => {
     },
   );
 
+  it.each(["caller", "error"])(
+    "still closes the right socket after a %s close inspection fails",
+    async (source) => {
+      const left = new FakeWebSocket();
+      const right = new FakeWebSocket();
+      const bridge = bridgeWebSockets(left, right);
+      const remaining = closeOnLastListener(right);
+      const failure = new Error("left readiness unavailable");
+      Object.defineProperty(left, "readyState", {
+        get() {
+          throw failure;
+        },
+      });
+
+      expect(() => {
+        if (source === "caller") {
+          bridge.close(1001, "leaving");
+        } else {
+          left.emitError();
+        }
+      }).toThrow(failure);
+      await bridge.completed;
+      expect(right.closed).toEqual(
+        source === "caller"
+          ? { code: 1001, reason: "leaving" }
+          : { code: 1011, reason: "terminal bridge error" },
+      );
+      expect(remaining()).toBe(0);
+    },
+  );
+
+  it("preserves the first readiness error if both sockets throw on close", async () => {
+    const left = new FakeWebSocket();
+    const right = new FakeWebSocket();
+    const bridge = bridgeWebSockets(left, right);
+    const inspected: string[] = [];
+    for (const [socket, side] of [
+      [left, "left"],
+      [right, "right"],
+    ] as const) {
+      Object.defineProperty(socket, "readyState", {
+        get() {
+          inspected.push(side);
+          throw side;
+        },
+      });
+    }
+    let observed: unknown;
+    try {
+      bridge.close();
+    } catch (error) {
+      observed = error;
+    }
+    expect(observed).toBe("left");
+    expect(inspected).toEqual(["left", "right"]);
+    await bridge.completed;
+  });
+
   it("settles completion when reading peer readiness during a close throws", async () => {
     const left = new FakeWebSocket();
     const right = new FakeWebSocket();

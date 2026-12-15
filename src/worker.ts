@@ -414,11 +414,18 @@ function closePeer(
 }
 
 function closePair(left: WebSocketLike, right: WebSocketLike, code: number, reason: string): void {
-  if (canClose(left)) {
-    safeClose(left, code, reason);
+  let failure: { error: unknown } | undefined;
+  for (const socket of [left, right]) {
+    try {
+      if (canClose(socket)) {
+        safeClose(socket, code, reason);
+      }
+    } catch (error) {
+      failure ??= { error };
+    }
   }
-  if (canClose(right)) {
-    safeClose(right, code, reason);
+  if (failure) {
+    throw failure.error;
   }
 }
 
