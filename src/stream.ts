@@ -49,7 +49,13 @@ export async function attachTerminalStream(
         // Incomplete streams have already failed or been aborted; preserve that outcome.
       }
     }
-    aborted?.dispose();
+    try {
+      aborted?.dispose();
+    } catch (error) {
+      if (completed) {
+        throw error;
+      }
+    }
   }
 }
 

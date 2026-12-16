@@ -778,6 +778,50 @@ describe("attachTerminalStream", () => {
     },
   );
 
+  it.each(["read", "write", "abort", "end"] as const)(
+    "settles a %s outcome when removing the abort listener throws",
+    async (outcome) => {
+      const abort = new AbortController();
+      const signal = abort.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const failure = new Error("stream failed");
+      const removal = new Error("listener removal failed");
+      const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        remove(...args);
+        throw removal;
+      });
+      if (outcome === "abort") {
+        abort.abort();
+      }
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            if (outcome === "read") {
+              throw failure;
+            }
+            return { done: outcome === "end", value: new Uint8Array([1]) };
+          },
+        }),
+      };
+      const attached = attachTerminalStream(
+        {
+          write() {
+            throw failure;
+          },
+        },
+        source,
+        signal,
+      );
+      if (outcome === "abort") {
+        await expect(attached).resolves.toBeUndefined();
+      } else {
+        await expect(attached).rejects.toBe(outcome === "end" ? removal : failure);
+      }
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("keeps the browser export identical to the renderer-neutral stream export", async () => {
     const stream = await import("../src/stream.js");
     expect(attachTerminalStream).toBe(stream.attachTerminalStream);
