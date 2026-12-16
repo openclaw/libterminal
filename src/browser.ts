@@ -7,7 +7,7 @@ import type {
   Terminal,
 } from "ghostty-web";
 import { abortedResult } from "./abort.js";
-import { streamAttachment } from "./attachment.js";
+import { disposeAttachmentListeners, streamAttachment } from "./attachment.js";
 
 export { attachTerminalStream } from "./stream.js";
 import { LibterminalError, type TerminalSize } from "./index.js";
@@ -290,13 +290,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
       this.options.onStatus?.({ state: "error", error });
       throw error;
     } finally {
-      try {
-        combined.dispose();
-      } catch (error) {
-        if (completed) {
-          throw error;
-        }
-      }
+      disposeAttachmentListeners(combined, completed);
     }
   }
 

@@ -59,8 +59,8 @@ test("preserves a write failure through abort-listener cleanup in Window and Wor
     const worker = new Worker(workerModule, { type: "module" });
     try {
       const remote = new Promise<unknown>((resolve, reject) => {
-        worker.onmessage = (event) => resolve(event.data);
-        worker.onerror = (event) => reject(new Error(event.message));
+        worker.addEventListener("message", (event) => resolve(event.data), { once: true });
+        worker.addEventListener("error", (event) => reject(new Error(event.message)), { once: true });
       });
       return await Promise.all([import(module).then(({ observe }) => observe()), remote]);
     } finally {

@@ -1,6 +1,18 @@
 import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import type { TerminalStreamTarget } from "./stream.js";
 
+export function disposeAttachmentListeners(registration: { dispose(): void } | undefined, completed: boolean): void {
+  if (completed) {
+    registration?.dispose();
+    return;
+  }
+  try {
+    registration?.dispose();
+  } catch {
+    // A failed or cancelled stream already has its outcome.
+  }
+}
+
 export function streamAttachment(onEnd?: () => void) {
   return async function attachTerminalStream(
     target: TerminalStreamTarget,
@@ -47,13 +59,7 @@ export function streamAttachment(onEnd?: () => void) {
           // Incomplete streams have already failed or been aborted; preserve that outcome.
         }
       }
-      try {
-        aborted?.dispose();
-      } catch (error) {
-        if (completed) {
-          throw error;
-        }
-      }
+      disposeAttachmentListeners(aborted, completed);
     }
   };
 }
