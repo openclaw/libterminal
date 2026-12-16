@@ -136,8 +136,10 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     rejectExit = reject;
   });
   let registrationFailed = false;
+  let abortRequested = false;
   const abort = () => {
-    if (!registrationFailed && !observedExit) {
+    if (!registrationFailed && !observedExit && !abortRequested) {
+      abortRequested = true;
       kill();
     }
   };
@@ -197,6 +199,9 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       } else if (signal && !observedExit) {
         attachedSignal = signal;
         signal.addEventListener("abort", abort, { once: true });
+        if (!abortRequested && !observedExit && signal.aborted) {
+          abort();
+        }
       }
     }
     registrationComplete = true;

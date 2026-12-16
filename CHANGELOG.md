@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Deliver PTY cancellation that occurs while the abort listener is being installed.
+
 - Keep cancelling an active local stdio attachment when looking up or calling the terminal’s close method throws.
 
 - Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.

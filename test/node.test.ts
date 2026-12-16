@@ -231,6 +231,34 @@ describe("spawnLocalPty", () => {
     expect(exitDispose).toHaveBeenCalledOnce();
   });
 
+  it.each(["before", "after"] as const)(
+    "kills the PTY once when cancellation happens %s abort listener installation",
+    async (phase) => {
+      const driver = new FakePtyDriver();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const add = signal.addEventListener.bind(signal);
+      vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+        if (phase === "before") {
+          controller.abort();
+        }
+        add(...args);
+        if (phase === "after") {
+          controller.abort();
+        }
+      });
+
+      const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver, signal });
+      try {
+        expect(driver.kills).toEqual([undefined]);
+      } finally {
+        driver.emitExit(0, 0);
+        await session.exit;
+      }
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("releases an abort listener installed after a synchronous exit", async () => {
     const driver = new FakePtyDriver();
     const controller = new AbortController();
