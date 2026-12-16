@@ -7,7 +7,7 @@ import type {
   Terminal,
 } from "ghostty-web";
 import { abortedResult } from "./abort.js";
-import { attachTerminalStream } from "./stream.js";
+import { streamAttachment } from "./attachment.js";
 
 export { attachTerminalStream } from "./stream.js";
 import { LibterminalError, type TerminalSize } from "./index.js";
@@ -280,17 +280,20 @@ class BrowserTerminalController implements GhosttyTerminalController {
     );
     let completed = false;
     try {
-      await attachTerminalStream(this.terminal, source, combined.signal);
+      const attach = streamAttachment(() => {
+        completed = true;
+      });
+      await attach(this.terminal, source, combined.signal);
       this.options.onStatus?.({ state: "ended" });
-      completed = true;
     } catch (error) {
+      completed = false;
       this.options.onStatus?.({ state: "error", error });
       throw error;
     } finally {
       try {
         combined.dispose();
       } catch (error) {
-        if (completed && !combined.signal.aborted) {
+        if (completed) {
           throw error;
         }
       }

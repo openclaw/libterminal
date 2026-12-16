@@ -724,6 +724,43 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it.each(["ended status", "listener removal"] as const)(
+    "reports a removal error after EOF when the caller aborts during %s",
+    async (phase) => {
+      const caller = new AbortController();
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: {
+          ghostty: {},
+          Terminal: TestGhosttyTerminal,
+          FitAddon: TestGhosttyFitAddon,
+        } as never,
+        onStatus: ({ state }) => {
+          if (state === "ended" && phase === "ended status") {
+            caller.abort();
+          }
+        },
+      });
+      const signal = caller.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const failure = new Error("cleanup after EOF failed");
+      vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        if (phase === "listener removal") {
+          caller.abort();
+        }
+        remove(...args);
+        throw failure;
+      });
+      try {
+        await expect(terminal.attach(chunks(), signal)).rejects.toBe(failure);
+        expect(signal.aborted).toBe(true);
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      } finally {
+        terminal.dispose();
+      }
+    },
+  );
+
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,

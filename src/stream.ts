@@ -1,4 +1,4 @@
-import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
+import { streamAttachment } from "./attachment.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
@@ -7,57 +7,7 @@ export type TerminalStreamTarget = {
   write(bytes: Uint8Array): void;
 };
 
-export async function attachTerminalStream(
-  target: TerminalStreamTarget,
-  source: AsyncIterable<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<void> {
-  const iterator = source[Symbol.asyncIterator]();
-  let aborted: AbortWaiter | undefined;
-  let completed = false;
-  try {
-    aborted = signal && new AbortWaiter(signal);
-    for (;;) {
-      if (signal?.aborted) {
-        return;
-      }
-      const result = aborted
-        ? await Promise.race([iterator.next(), aborted.next()])
-        : await iterator.next();
-      if (result === abortedResult || result.done) {
-        completed = result !== abortedResult;
-        return;
-      }
-      if (signal?.aborted) {
-        return;
-      }
-      target.write(result.value);
-    }
-  } finally {
-    if (!completed) {
-      try {
-        const returned = iterator.return?.();
-        if (aborted) {
-          await Promise.race([aborted.next(), returned]);
-        } else if (signal) {
-          // Listener installation failed. Start cleanup without blocking the setup error.
-          void ignoreCleanupFailure(returned);
-        } else {
-          await returned;
-        }
-      } catch {
-        // Incomplete streams have already failed or been aborted; preserve that outcome.
-      }
-    }
-    try {
-      aborted?.dispose();
-    } catch (error) {
-      if (completed) {
-        throw error;
-      }
-    }
-  }
-}
+export const attachTerminalStream = streamAttachment();
 
 export type SlowSubscriberPolicy = "disconnect" | "drop-oldest";
 
