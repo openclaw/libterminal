@@ -278,14 +278,22 @@ class BrowserTerminalController implements GhosttyTerminalController {
       this.disposeController.signal,
       signal ?? this.options.signal,
     );
+    let completed = false;
     try {
       await attachTerminalStream(this.terminal, source, combined.signal);
       this.options.onStatus?.({ state: "ended" });
+      completed = true;
     } catch (error) {
       this.options.onStatus?.({ state: "error", error });
       throw error;
     } finally {
-      combined.dispose();
+      try {
+        combined.dispose();
+      } catch (error) {
+        if (completed && !combined.signal.aborted) {
+          throw error;
+        }
+      }
     }
   }
 

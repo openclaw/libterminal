@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Preserve stream read and write failures and cancellation when removing the abort listener throws.
+- Preserve stream read and write failures and cancellation when removing the abort listener throws. Ghostty controller attachments also preserve those outcomes when detaching the caller’s signal fails.
 
 - Cancel terminal creation promptly while Ghostty is loading and preserve the caller’s abort reason. Other callers can still use the shared runtime load.
 

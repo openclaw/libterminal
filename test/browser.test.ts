@@ -679,6 +679,47 @@ describe("createGhosttyTerminal", () => {
     }
   });
 
+  it.each(["read", "abort"] as const)(
+    "preserves the controller attachment %s outcome when detaching the caller fails",
+    async (outcome) => {
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal: TestGhosttyTerminal, FitAddon: TestGhosttyFitAddon } as never,
+      });
+      const caller = new AbortController();
+      const signal = caller.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        remove(...args);
+        throw new Error("caller listener removal failed");
+      });
+      const failure = new Error("source read failed");
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            if (outcome === "read") {
+              throw failure;
+            }
+            return new Promise<never>(() => {});
+          },
+        }),
+      };
+      try {
+        const attached = terminal.attach(source, signal);
+        if (outcome === "abort") {
+          caller.abort();
+          await expect(attached).resolves.toBeUndefined();
+        } else {
+          await expect(attached).rejects.toBe(failure);
+        }
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      } finally {
+        terminal.dispose();
+      }
+    },
+  );
+
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,
