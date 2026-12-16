@@ -369,11 +369,12 @@ function isAbortReason(signal: AbortSignal | undefined, cause: unknown): boolean
   if (!signal?.aborted) {
     return false;
   }
-  if (cause === signal.reason) {
+  const reason: unknown = signal.reason;
+  if (Object.is(cause, reason)) {
     return true;
   }
   return (
-    signal.reason === undefined && cause instanceof DOMException && cause.name === "AbortError"
+    reason === undefined && cause instanceof DOMException && cause.name === "AbortError"
   );
 }
 

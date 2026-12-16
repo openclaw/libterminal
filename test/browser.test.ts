@@ -460,6 +460,21 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it("preserves a NaN cancellation reason while loading", async () => {
+    const abort = new AbortController();
+    const onStatus = vi.fn();
+    const module = { Ghostty: { load: () => new Promise(() => {}) } } as never;
+    const created = createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtimeOptions: { module },
+      signal: abort.signal,
+      onStatus,
+    });
+    abort.abort(NaN);
+    await expect(created).rejects.toBe(NaN);
+    expect(onStatus.mock.calls).toEqual([[{ state: "loading" }]]);
+  });
+
   it("preserves an explicit null abort reason during startup", async () => {
     const abort = new AbortController();
     const dispose = vi.fn();
