@@ -1,7 +1,10 @@
 import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
 import type { TerminalStreamTarget } from "./stream.js";
 
-export function disposeAttachmentListeners(registration: { dispose(): void } | undefined, completed: boolean): void {
+export function disposeAttachmentListeners(
+  registration: { dispose(): void } | undefined,
+  completed: boolean,
+): void {
   if (completed) {
     registration?.dispose();
     return;
