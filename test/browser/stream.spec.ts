@@ -1,5 +1,32 @@
 import { expect, test } from "@playwright/test";
 
+test("isolates stream entry instances and forwards the canonical browser attachment", async ({
+  page,
+}) => {
+  await page.goto("/xterm");
+  const identities = await page.evaluate(async () => {
+    const entry = "/dist/stream.js";
+    const browserEntry = "/dist/browser.js";
+    const canonical: typeof import("../../src/stream.js") = await import(entry);
+    const other: typeof canonical = await import(entry + "?instance=other");
+    const browser: typeof import("../../src/browser.js") = await import(browserEntry);
+    return {
+      separateFanout: !(new canonical.TerminalFanout() instanceof other.TerminalFanout),
+      separateReplay: canonical.BoundedReplayBuffer !== other.BoundedReplayBuffer,
+      separatePublisher: canonical.BatchPublisher !== other.BatchPublisher,
+      separateAttachment: canonical.attachTerminalStream !== other.attachTerminalStream,
+      browserAttachment: canonical.attachTerminalStream === browser.attachTerminalStream,
+    };
+  });
+  expect(identities).toEqual({
+    separateFanout: true,
+    separateReplay: true,
+    separatePublisher: true,
+    separateAttachment: true,
+    browserAttachment: true,
+  });
+});
+
 test("keeps a batch buffered when its interval exceeds a native timeout", async ({ page }) => {
   await page.goto("/xterm");
   const result = await page.evaluate(async () => {
