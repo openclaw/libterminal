@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.
+
 - Keep the stream constructors and attachment function local to each evaluated stream entry. The browser entry still forwards the canonical stream attachment function.
 
 - Preserve stream read and write failures and cancellation when removing the abort listener throws. Ghostty controller attachments also preserve those outcomes when detaching the caller’s signal fails.

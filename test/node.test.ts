@@ -1037,6 +1037,44 @@ describe("attachLocalStdio", () => {
     await expect(attached).rejects.toBe(error);
   });
 
+  it.each(["lookup", "call"] as const)(
+    "suppresses a synchronous return %s failure after cancellation",
+    async (phase) => {
+      const controller = new AbortController();
+      const stdio = testStdio();
+      const failure = new Error("return failed");
+      const close = vi.fn(async () => undefined);
+      const returned = vi.fn(() => {
+        throw failure;
+      });
+      let started!: () => void;
+      const reading = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const iterator = {
+        next: () => {
+          started();
+          return new Promise<IteratorResult<Uint8Array>>(() => undefined);
+        },
+        get return() {
+          if (phase === "lookup") {
+            throw failure;
+          }
+          return returned;
+        },
+      };
+      const output = { [Symbol.asyncIterator]: () => iterator };
+      const attached = attachLocalStdio({ output, close }, { ...stdio, signal: controller.signal });
+
+      await reading;
+      controller.abort();
+      await expect(attached).resolves.toBeUndefined();
+      expect(close).toHaveBeenCalledExactlyOnceWith("aborted");
+      expect(returned).toHaveBeenCalledTimes(phase === "call" ? 1 : 0);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("suppresses iterator cleanup failures after an abort", async () => {
     const controller = new AbortController();
     const readCatch = vi.fn(() => {

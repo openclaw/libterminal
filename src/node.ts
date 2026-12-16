@@ -536,7 +536,14 @@ export async function attachLocalStdio(
     }
     try {
       if (output && !outputCompleted) {
-        const returned = output.return?.();
+        let returned: Promise<IteratorResult<Uint8Array>> | undefined;
+        try {
+          returned = output.return?.();
+        } catch (error) {
+          if (!signal?.aborted) {
+            throw error;
+          }
+        }
         if (signal?.aborted) {
           void ignoreCleanupFailure(returned);
         } else {
