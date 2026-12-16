@@ -6,7 +6,7 @@ import type {
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
-import { AbortWaiter, abortedResult } from "./abort.js";
+import { abortedResult } from "./abort.js";
 import { attachTerminalStream } from "./stream.js";
 
 export { attachTerminalStream } from "./stream.js";
@@ -322,29 +322,50 @@ class BrowserTerminalController implements GhosttyTerminalController {
   }
 }
 
+function runtimeAbortSignal(signal: AbortSignal): AbortSignal {
+  // Native dependents follow cancellation even when the caller stops event propagation.
+  try {
+    return globalThis.AbortSignal?.any?.([signal]) ?? signal;
+  } catch (error) {
+    // A forwarding proxy can implement the listener API without the native signal brand.
+    if (!(error instanceof TypeError)) {
+      throw error;
+    }
+    return signal;
+  }
+}
+
 async function loadRuntimeForTerminal(
   options: GhosttyRuntimeOptions | undefined,
   signal: AbortSignal,
 ): Promise<GhosttyRuntime> {
-  // A dependent signal follows cancellation even when a caller stops event propagation.
-  const waiter = new AbortWaiter(AbortSignal.any([signal]));
+  const observed = runtimeAbortSignal(signal);
+  let wake!: () => void;
+  const cancelled = new Promise<typeof abortedResult>((resolve) => {
+    wake = () => {
+      if (observed.aborted) {
+        resolve(abortedResult);
+      }
+    };
+  });
   let runtime: GhosttyRuntime;
   try {
+    observed.addEventListener("abort", wake);
     throwIfAborted(signal);
-    const result = await Promise.race([waiter.next(), loadGhosttyRuntime(options)]);
+    const result = await Promise.race([cancelled, loadGhosttyRuntime(options)]);
     if (result === abortedResult) {
       throw signal.reason;
     }
     runtime = result;
   } catch (cause) {
     try {
-      waiter.dispose();
+      observed.removeEventListener("abort", wake);
     } catch {
       // Keep the original cancellation or loader failure.
     }
     throw cause;
   }
-  waiter.dispose();
+  observed.removeEventListener("abort", wake);
   return runtime;
 }
 

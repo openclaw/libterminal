@@ -485,6 +485,47 @@ describe("createGhosttyTerminal", () => {
     expect(abort.signal.aborted).toBe(false);
   });
 
+  it.each(["forwarded", "without any"])(
+    "observes startup cancellation with a %s signal",
+    async (kind) => {
+      const native = new AbortController();
+      const signal = new Proxy(native.signal, {
+        get(target, key) {
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+      try {
+        if (kind === "without any") {
+          Object.defineProperty(AbortSignal, "any", { configurable: true, value: undefined });
+        }
+        let finish!: () => void;
+        const loaded = new Promise((resolve) => {
+          finish = () => resolve({});
+        });
+        const module = { Ghostty: { load: () => loaded } } as never;
+        const reason = new Error("forwarded cancellation");
+        const pending = createGhosttyTerminal({
+          parent: {} as HTMLElement,
+          runtimeOptions: { module },
+          signal: kind === "forwarded" ? signal : native.signal,
+        }).catch((error: unknown) => error);
+        native.signal.dispatchEvent(new Event("abort"));
+        native.abort(reason);
+        const first = await Promise.race([pending, setImmediate("still loading")]);
+        finish();
+        expect(first).toBe(reason);
+        expect(await pending).toBe(reason);
+        expect(getEventListeners(native.signal, "abort")).toHaveLength(0);
+      } finally {
+        if (kind === "without any" && descriptor) {
+          Object.defineProperty(AbortSignal, "any", descriptor);
+        }
+      }
+    },
+  );
+
   it("preserves a NaN cancellation reason while loading", async () => {
     const abort = new AbortController();
     const onStatus = vi.fn();
