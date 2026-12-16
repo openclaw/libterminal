@@ -329,9 +329,17 @@ function runtimeAbortSignal(signal: AbortSignal): AbortSignal {
     if (typeof globalThis.AbortSignal?.any === "function") {
       return AbortSignal.any([signal]);
     }
-    if (typeof document !== "undefined" && typeof Request === "function") {
-      // A browser Request creates a dependent signal without starting a fetch.
-      return new Request("data:,", { signal }).signal;
+    if (
+      typeof document !== "undefined" &&
+      typeof AbortSignal !== "undefined" &&
+      typeof Request === "function"
+    ) {
+      // WebKit can accept a forwarding proxy here without following its cancellation.
+      const nativeAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
+      if (nativeAborted) {
+        nativeAborted.call(signal);
+        return new Request("data:,", { signal }).signal;
+      }
     }
     return signal;
   } catch (error) {
