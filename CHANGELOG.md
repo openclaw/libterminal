@@ -6,7 +6,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
-- Deliver PTY cancellation that occurs while the abort listener is being installed.
+- Deliver PTY cancellation that occurs while the abort listener is being installed and release the spent listener before returning the session.
 
 - Avoid sending a second PTY kill when abort listener registration fails after cancellation has already reached the driver.
 

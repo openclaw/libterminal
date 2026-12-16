@@ -204,6 +204,10 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
         if (!abortRequested && !observedExit && signal.aborted) {
           abort();
         }
+        if (abortRequested && !observedExit) {
+          signal.removeEventListener("abort", abort);
+          attachedSignal = undefined;
+        }
       }
     }
     registrationComplete = true;

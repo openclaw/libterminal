@@ -251,6 +251,7 @@ describe("spawnLocalPty", () => {
       const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver, signal });
       try {
         expect(driver.kills).toEqual([undefined]);
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
       } finally {
         driver.emitExit(0, 0);
         await session.exit;
