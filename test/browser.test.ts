@@ -430,27 +430,35 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
-  it("preserves abort reasons raised while Ghostty is loading", async () => {
-    const controller = new AbortController();
-    const reason = new Error("cancelled by caller");
-    let finishLoad: ((value: unknown) => void) | undefined;
-    const loaded = new Promise((resolve) => {
-      finishLoad = resolve;
-    });
-    const module = {
-      Ghostty: { load: () => loaded },
-    } as unknown as typeof import("ghostty-web");
-
-    const created = createGhosttyTerminal({
-      parent: {} as HTMLElement,
-      runtimeOptions: { module },
-      signal: controller.signal,
-    });
-    controller.abort(reason);
-    finishLoad?.({});
-
-    await expect(created).rejects.toBe(reason);
-  });
+  it.each(["resolve", "reject"])(
+    "settles cancellation before a Ghostty load can %s",
+    async (outcome) => {
+      const abort = new AbortController();
+      const reason = new Error("cancelled by caller");
+      const statuses: string[] = [];
+      let finish!: () => void;
+      const loaded = new Promise((resolve, reject) => {
+        finish = () =>
+          outcome === "resolve" ? resolve({}) : reject(new Error("late load failure"));
+      });
+      const construct = vi.fn();
+      const module = { Ghostty: { load: () => loaded }, Terminal: construct } as never;
+      const created = createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtimeOptions: { module },
+        signal: abort.signal,
+        onStatus: ({ state }) => statuses.push(state),
+      }).catch((error: unknown) => error);
+      abort.abort(reason);
+      const first = await Promise.race([created, setImmediate("still loading")]);
+      finish();
+      expect(await created).toBe(reason);
+      expect(first).toBe(reason);
+      expect(statuses).toEqual(["loading"]);
+      expect(construct).not.toHaveBeenCalled();
+      expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
+    },
+  );
 
   it("preserves an explicit null abort reason during startup", async () => {
     const abort = new AbortController();

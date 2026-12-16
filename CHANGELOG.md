@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Cancel terminal creation promptly while Ghostty is loading and preserve the caller’s abort reason. Other callers can still use the shared runtime load.
+
 - Release a batch timer if registering it flushes or stops its batch, while preserving the timer for any replacement batch.
 
 - Honor batch flush intervals longer than the maximum native timer delay and cancel the pending wake when a clock read flushes or stops the publisher.

@@ -6,6 +6,7 @@ import type {
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
+import { AbortWaiter, abortedResult } from "./abort.js";
 import { attachTerminalStream } from "./stream.js";
 
 export { attachTerminalStream } from "./stream.js";
@@ -107,12 +108,17 @@ export async function createGhosttyTerminal(
   options: CreateGhosttyTerminalOptions,
 ): Promise<GhosttyTerminalController> {
   options.onStatus?.({ state: "loading" });
-  throwIfAborted(options.signal);
+  const signal = options.signal;
+  throwIfAborted(signal);
   let terminal: Terminal | undefined;
   let controller: BrowserTerminalController | undefined;
   try {
-    const runtime = options.runtime ?? (await loadGhosttyRuntime(options.runtimeOptions));
-    throwIfAborted(options.signal);
+    const runtime =
+      options.runtime ??
+      (await (signal
+        ? loadRuntimeForTerminal(options.runtimeOptions, signal)
+        : loadGhosttyRuntime(options.runtimeOptions)));
+    throwIfAborted(signal);
     const readOnly = options.readOnly ?? true;
     terminal = new runtime.Terminal({
       ...options.terminalOptions,
@@ -123,10 +129,10 @@ export async function createGhosttyTerminal(
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
     controller.loadFitAddon(options.fitAddonOwner);
     terminal.open(options.parent);
-    controller.start();
-    throwIfAborted(options.signal);
+    controller.start(signal);
+    throwIfAborted(signal);
     options.onStatus?.({ state: "ready" });
-    throwIfAborted(options.signal);
+    throwIfAborted(signal);
     return controller;
   } catch (cause) {
     try {
@@ -138,7 +144,7 @@ export async function createGhosttyTerminal(
     } catch {
       // Preserve the startup or cancellation error after attempting cleanup.
     }
-    if (isAbortReason(options.signal, cause)) {
+    if (isAbortReason(signal, cause)) {
       throw cause;
     }
     options.onStatus?.({ state: "error", error: cause });
@@ -195,7 +201,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
     return this.currentReadOnly;
   }
 
-  start(): void {
+  start(signal?: AbortSignal): void {
     this.inputSubscription = this.terminal.onData((data) => {
       if (this.disposed || this.currentReadOnly) {
         return;
@@ -232,7 +238,6 @@ class BrowserTerminalController implements GhosttyTerminalController {
     if (this.options.autoFit !== false) {
       this.fitAddon.observeResize();
     }
-    const signal = this.options.signal;
     if (signal) {
       const abort = () => this.dispose();
       this.abortSubscription = { dispose: () => signal.removeEventListener("abort", abort) };
@@ -315,6 +320,31 @@ class BrowserTerminalController implements GhosttyTerminalController {
       throw new LibterminalError("transport_closed", "Ghostty browser terminal is disposed");
     }
   }
+}
+
+async function loadRuntimeForTerminal(
+  options: GhosttyRuntimeOptions | undefined,
+  signal: AbortSignal,
+): Promise<GhosttyRuntime> {
+  const waiter = new AbortWaiter(signal);
+  let runtime: GhosttyRuntime;
+  try {
+    throwIfAborted(signal);
+    const result = await Promise.race([waiter.next(), loadGhosttyRuntime(options)]);
+    if (result === abortedResult) {
+      throw signal.reason;
+    }
+    runtime = result;
+  } catch (cause) {
+    try {
+      waiter.dispose();
+    } catch {
+      // Keep the original cancellation or loader failure.
+    }
+    throw cause;
+  }
+  waiter.dispose();
+  return runtime;
 }
 
 async function loadRuntimeFromModule(

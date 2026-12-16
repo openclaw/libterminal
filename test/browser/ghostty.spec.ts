@@ -46,6 +46,66 @@ test("resolves a relative WASM URL against the document base at call time", asyn
   expect(fetched.toSorted()).toEqual(["/vendor/ghostty-vt.wasm", "/worker/vendor/ghostty-vt.wasm"]);
 });
 
+test("cancels one caller while another waits for the same Ghostty runtime", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
+  const wasmUrl = "/vendor/ghostty-vt.wasm?cancel-startup";
+  let entered!: () => void;
+  let release!: () => void;
+  let requests = 0;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/vendor/ghostty-vt.wasm?cancel-startup", async (route) => {
+    requests++;
+    entered();
+    await held;
+    await route.continue();
+  });
+
+  const peer = page.evaluate(async (url) => {
+    const path = "/dist/browser.js";
+    const { loadGhosttyRuntime } = (await import(path)) as typeof import("../../src/browser.js");
+    const runtime = await loadGhosttyRuntime({ wasmUrl: url });
+    return runtime === (await loadGhosttyRuntime({ wasmUrl: url }));
+  }, wasmUrl);
+  try {
+    await started;
+    const result = await page.evaluate(async (url) => {
+      const path = "/dist/browser.js";
+      const { createGhosttyTerminal } = (await import(
+        path
+      )) as typeof import("../../src/browser.js");
+      const caller = new AbortController();
+      const reason = new Error("cancelled");
+      const states: string[] = [];
+      const pending = createGhosttyTerminal({
+        parent: document.createElement("div"),
+        runtimeOptions: { wasmUrl: url },
+        signal: caller.signal,
+        onStatus: ({ state }) => states.push(state),
+      }).then(
+        () => false,
+        (error: unknown) => error === reason,
+      );
+      caller.abort(reason);
+      const cancelled = await Promise.race([
+        pending,
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), 0)),
+      ]);
+      return { cancelled, states };
+    }, wasmUrl);
+    expect(result).toEqual({ cancelled: true, states: ["loading"] });
+  } finally {
+    release();
+    expect(await peer).toBe(true);
+  }
+  expect(requests).toBe(1);
+});
+
 test("detaches a caller signal after browser attachment setup fails", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
