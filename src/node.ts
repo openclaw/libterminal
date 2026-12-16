@@ -658,5 +658,3 @@ function throwIfAborted(signal?: AbortSignal): void {
     throw signal.reason;
   }
 }
-
-function noop(): void {}

@@ -901,8 +901,7 @@ describe("attachLocalStdio", () => {
     });
     const close = vi.fn(() => {
       const result = Promise.reject<void>(new Error("terminal close failed"));
-      Object.defineProperty(result, "catch", { get: readCatch });
-      return result;
+      return Object.defineProperty(result, "catch", { get: readCatch });
     });
     const attached = attachLocalStdio(
       { output: neverOutput(), close },
