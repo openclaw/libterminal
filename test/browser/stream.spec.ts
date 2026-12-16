@@ -49,9 +49,12 @@ test("preserves a write failure through abort-listener cleanup in Window and Wor
     `;
     const module = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     const workerModule = URL.createObjectURL(
-      new Blob([`import { observe } from ${JSON.stringify(module)}; postMessage(await observe());`], {
-        type: "text/javascript",
-      }),
+      new Blob(
+        [`import { observe } from ${JSON.stringify(module)}; postMessage(await observe());`],
+        {
+          type: "text/javascript",
+        },
+      ),
     );
     const worker = new Worker(workerModule, { type: "module" });
     try {
@@ -59,8 +62,7 @@ test("preserves a write failure through abort-listener cleanup in Window and Wor
         worker.onmessage = (event) => resolve(event.data);
         worker.onerror = (event) => reject(new Error(event.message));
       });
-      const { observe } = await import(module);
-      return await Promise.all([observe(), remote]);
+      return await Promise.all([import(module).then(({ observe }) => observe()), remote]);
     } finally {
       worker.terminate();
       URL.revokeObjectURL(workerModule);

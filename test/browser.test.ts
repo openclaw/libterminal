@@ -684,7 +684,11 @@ describe("createGhosttyTerminal", () => {
     async (outcome) => {
       const terminal = await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal: TestGhosttyTerminal, FitAddon: TestGhosttyFitAddon } as never,
+        runtime: {
+          ghostty: {},
+          Terminal: TestGhosttyTerminal,
+          FitAddon: TestGhosttyFitAddon,
+        } as never,
       });
       const caller = new AbortController();
       const signal = caller.signal;
