@@ -335,9 +335,9 @@ function runtimeAbortSignal(signal: AbortSignal): AbortSignal {
       typeof Request === "function"
     ) {
       // WebKit can accept a forwarding proxy here without following its cancellation.
-      const nativeAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
-      if (nativeAborted) {
-        nativeAborted.call(signal);
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted");
+      if (descriptor?.get) {
+        descriptor.get.call(signal);
         return new Request("data:,", { signal }).signal;
       }
     }
