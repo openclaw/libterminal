@@ -834,6 +834,74 @@ describe("attachLocalStdio", () => {
     expect(reasons).toEqual(["aborted"]);
   });
 
+  describe.each(["lookup", "call"] as const)("when terminal.close throws during %s", (failure) => {
+    it.each(["before attachment", "during setup", "during output"] as const)(
+      "preserves the close contract when cancelled %s",
+      async (phase) => {
+        const controller = new AbortController();
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        const reading = Promise.withResolvers<void>();
+        const pending = Promise.withResolvers<IteratorResult<Uint8Array>>();
+        const cause = new Error("terminal close failed");
+        const close = vi.fn((_reason?: string): Promise<void> => {
+          throw cause;
+        });
+        let lookups = 0;
+        const terminal = {
+          output: {
+            [Symbol.asyncIterator]: () => ({
+              next() {
+                reading.resolve();
+                return pending.promise;
+              },
+            }),
+          },
+          get close() {
+            lookups++;
+            if (failure === "lookup") {
+              throw cause;
+            }
+            return close;
+          },
+        };
+        if (phase === "before attachment") {
+          controller.abort();
+        } else if (phase === "during setup") {
+          Object.defineProperty(stdin, "isTTY", {
+            get() {
+              controller.abort();
+              return false;
+            },
+          });
+        }
+        try {
+          const attached = attachLocalStdio(terminal, {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            signal: controller.signal,
+          });
+          if (phase === "before attachment") {
+            await expect(attached).rejects.toBe(cause);
+          } else {
+            if (phase === "during output") {
+              await reading.promise;
+              controller.abort();
+            }
+            await expect(attached).resolves.toBeUndefined();
+          }
+          expect(lookups).toBe(1);
+          expect(close.mock.calls).toEqual(failure === "lookup" ? [] : [["aborted"]]);
+          expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+        } finally {
+          pending.resolve({ done: true, value: undefined });
+          stdin.destroy();
+          stdout.destroy();
+        }
+      },
+    );
+  });
+
   it("stops waiting for idle output and cleans up on a later abort", async () => {
     const controller = new AbortController();
     const reasons: Array<string | undefined> = [];

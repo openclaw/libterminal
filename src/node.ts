@@ -442,7 +442,11 @@ export async function attachLocalStdio(
   const abort = () => {
     if (!closeRequested) {
       closeRequested = true;
-      void terminal.close("aborted").catch(noop);
+      try {
+        void terminal.close("aborted").catch(noop);
+      } catch {
+        // Closing is best-effort once the attachment is handling cancellation.
+      }
     }
   };
   let stdoutErrorSeen = false;

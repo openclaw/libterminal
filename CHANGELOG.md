@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Keep cancelling an active local stdio attachment when looking up or calling the terminal’s close method throws.
+
 - Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.
 
 - Keep the stream constructors and attachment function local to each evaluated stream entry. The browser entry still forwards the canonical stream attachment function.
