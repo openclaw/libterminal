@@ -893,6 +893,28 @@ describe("attachLocalStdio", () => {
     );
   });
 
+  it("observes the active close rejection through the returned promise", async () => {
+    const controller = new AbortController();
+    const stdio = testStdio();
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected catch lookup");
+    });
+    const close = vi.fn(() => {
+      const result = Promise.reject<void>(new Error("terminal close failed"));
+      Object.defineProperty(result, "catch", { get: readCatch });
+      return result;
+    });
+    const attached = attachLocalStdio(
+      { output: neverOutput(), close },
+      { signal: controller.signal, stdin: stdio.stdin, stdout: stdio.stdout },
+    );
+    controller.abort();
+    expect(close).toHaveBeenCalledExactlyOnceWith("aborted");
+    await attached;
+    await setImmediate();
+    expect(readCatch).not.toHaveBeenCalled();
+  });
+
   it("stops waiting for idle output and cleans up on a later abort", async () => {
     const controller = new AbortController();
     const reasons: Array<string | undefined> = [];

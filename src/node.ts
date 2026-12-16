@@ -443,7 +443,7 @@ export async function attachLocalStdio(
     if (!closeRequested) {
       closeRequested = true;
       try {
-        void terminal.close("aborted").catch(noop);
+        void ignoreCleanupFailure(terminal.close("aborted"));
       } catch {
         // Closing is best-effort once the attachment is handling cancellation.
       }
