@@ -80,6 +80,7 @@ test("cancels one caller while another waits for the same Ghostty runtime", asyn
         path
       )) as typeof import("../../src/browser.js");
       const caller = new AbortController();
+      caller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
       const reason = new Error("cancelled");
       const states: string[] = [];
       const pending = createGhosttyTerminal({

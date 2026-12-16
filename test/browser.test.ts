@@ -460,6 +460,31 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it("ignores a dispatched abort event when the caller signal is still active", async () => {
+    const abort = new AbortController();
+    let finish!: (value: unknown) => void;
+    const module = {
+      Ghostty: {
+        load: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      },
+      Terminal: TestGhosttyTerminal,
+      FitAddon: TestGhosttyFitAddon,
+    } as never;
+    const created = createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtimeOptions: { module },
+      signal: abort.signal,
+      autoFit: false,
+    });
+    abort.signal.dispatchEvent(new Event("abort"));
+    finish({});
+    (await created).dispose();
+    expect(abort.signal.aborted).toBe(false);
+  });
+
   it("preserves a NaN cancellation reason while loading", async () => {
     const abort = new AbortController();
     const onStatus = vi.fn();

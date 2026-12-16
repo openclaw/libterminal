@@ -326,7 +326,8 @@ async function loadRuntimeForTerminal(
   options: GhosttyRuntimeOptions | undefined,
   signal: AbortSignal,
 ): Promise<GhosttyRuntime> {
-  const waiter = new AbortWaiter(signal);
+  // A dependent signal follows cancellation even when a caller stops event propagation.
+  const waiter = new AbortWaiter(AbortSignal.any([signal]));
   let runtime: GhosttyRuntime;
   try {
     throwIfAborted(signal);
@@ -373,9 +374,7 @@ function isAbortReason(signal: AbortSignal | undefined, cause: unknown): boolean
   if (Object.is(cause, reason)) {
     return true;
   }
-  return (
-    reason === undefined && cause instanceof DOMException && cause.name === "AbortError"
-  );
+  return reason === undefined && cause instanceof DOMException && cause.name === "AbortError";
 }
 
 function combineAbortSignals(
