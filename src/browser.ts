@@ -85,8 +85,9 @@ export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promi
       });
     }
   }
-  if (options?.module) {
-    return loadRuntimeFromModule(options.module, wasmUrl);
+  const providedModule = options?.module;
+  if (providedModule) {
+    return loadRuntimeFromModule(providedModule, wasmUrl);
   }
   let runtime = runtimeCache.get(wasmUrl);
   if (!runtime) {

@@ -27,6 +27,25 @@ it("loads the URL used as the cache key even if the caller reuses the options ob
   expect(runtime.ghostty).toEqual({ url: "/first.wasm" });
 });
 
+it("uses the injected module selected by the options getter", async () => {
+  const module = await import("ghostty-web");
+  let reads = 0;
+
+  const runtime = await loadGhosttyRuntime({
+    get module() {
+      if (++reads > 1) {
+        throw new Error("module read twice");
+      }
+      return module;
+    },
+  });
+
+  expect(reads).toBe(1);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(runtime.Terminal).toBe(module.Terminal);
+  expect(runtime.FitAddon).toBe(module.FitAddon);
+});
+
 it("passes the resolved document URL to an injected module", async () => {
   const module = await import("ghostty-web");
   const doc = { baseURI: "https://terminal.example/a/" };

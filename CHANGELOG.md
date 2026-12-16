@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Read an injected Ghostty module once so the browser loader initializes the module selected by the caller.
+
 - Deliver PTY cancellation that occurs while the abort listener is being installed and release the spent listener before returning the session.
 
 - Reject PTY setup and retry cleanup if the driver throws during cancellation. Avoid sending a second kill when the driver already accepted cancellation.
