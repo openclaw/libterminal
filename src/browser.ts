@@ -53,6 +53,7 @@ export type CreateGhosttyTerminalOptions = {
   size?: TerminalSize;
   readOnly?: boolean;
   autoFit?: boolean;
+  /** Cancels a pending runtime load. Listener-only signals must deliver their abort event. */
   signal?: AbortSignal;
   onData?: (bytes: Uint8Array) => void;
   onResize?: (size: TerminalSize) => void;
@@ -325,7 +326,14 @@ class BrowserTerminalController implements GhosttyTerminalController {
 function runtimeAbortSignal(signal: AbortSignal): AbortSignal {
   // Native dependents follow cancellation even when the caller stops event propagation.
   try {
-    return globalThis.AbortSignal?.any?.([signal]) ?? signal;
+    if (typeof globalThis.AbortSignal?.any === "function") {
+      return AbortSignal.any([signal]);
+    }
+    if (typeof document !== "undefined" && typeof Request === "function") {
+      // A browser Request creates a dependent signal without starting a fetch.
+      return new Request("data:,", { signal }).signal;
+    }
+    return signal;
   } catch (error) {
     // A forwarding proxy can implement the listener API without the native signal brand.
     if (!(error instanceof TypeError)) {
