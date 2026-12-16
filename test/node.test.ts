@@ -841,22 +841,17 @@ describe("attachLocalStdio", () => {
         const controller = new AbortController();
         const stdin = new PassThrough();
         const stdout = new PassThrough();
-        const reading = Promise.withResolvers<void>();
-        const pending = Promise.withResolvers<IteratorResult<Uint8Array>>();
+        const next = vi.fn(() => {
+          controller.abort();
+          return Promise.resolve({ done: true as const, value: undefined });
+        });
         const cause = new Error("terminal close failed");
         const close = vi.fn((_reason?: string): Promise<void> => {
           throw cause;
         });
         let lookups = 0;
         const terminal = {
-          output: {
-            [Symbol.asyncIterator]: () => ({
-              next() {
-                reading.resolve();
-                return pending.promise;
-              },
-            }),
-          },
+          output: { [Symbol.asyncIterator]: () => ({ next }) },
           get close() {
             lookups++;
             if (failure === "lookup") {
@@ -884,17 +879,13 @@ describe("attachLocalStdio", () => {
           if (phase === "before attachment") {
             await expect(attached).rejects.toBe(cause);
           } else {
-            if (phase === "during output") {
-              await reading.promise;
-              controller.abort();
-            }
             await expect(attached).resolves.toBeUndefined();
           }
+          expect(next).toHaveBeenCalledTimes(phase === "during output" ? 1 : 0);
           expect(lookups).toBe(1);
           expect(close.mock.calls).toEqual(failure === "lookup" ? [] : [["aborted"]]);
           expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
         } finally {
-          pending.resolve({ done: true, value: undefined });
           stdin.destroy();
           stdout.destroy();
         }
