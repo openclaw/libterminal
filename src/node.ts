@@ -536,14 +536,7 @@ export async function attachLocalStdio(
     }
     try {
       if (output && !outputCompleted) {
-        let returned: Promise<IteratorResult<Uint8Array>> | undefined;
-        try {
-          returned = output.return?.();
-        } catch (error) {
-          if (!signal?.aborted) {
-            throw error;
-          }
-        }
+        const returned = returnStdioOutput(output, signal);
         if (signal?.aborted) {
           void ignoreCleanupFailure(returned);
         } else {
@@ -617,6 +610,17 @@ function terminalSize(stdout: NodeJS.WriteStream): TerminalSize {
     columns: Math.max(20, stdout.columns || 120),
     rows: Math.max(10, stdout.rows || 34),
   });
+}
+
+function returnStdioOutput(output: AsyncIterator<Uint8Array>, signal?: AbortSignal) {
+  try {
+    return output.return?.();
+  } catch (error) {
+    if (!signal?.aborted) {
+      throw error;
+    }
+    return undefined;
+  }
 }
 
 function writeToStream(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<void> {
