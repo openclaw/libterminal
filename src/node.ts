@@ -139,13 +139,22 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   });
   let registrationFailed = false;
   let abortRequested = false;
+  let registrationComplete = false;
+  let abortFailure: { error: unknown } | undefined;
   const abort = () => {
     if (!registrationFailed && !observedExit && !abortRequested) {
       abortRequested = true;
-      kill();
+      try {
+        kill();
+      } catch (error) {
+        if (registrationComplete) {
+          throw error;
+        }
+        // EventTarget reports listener throws outside the registration call.
+        abortFailure = { error };
+      }
     }
   };
-  let registrationComplete = false;
   let attachedSignal: AbortSignal | undefined;
   const disposeSubscriptions = () => {
     try {
@@ -204,11 +213,14 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
         if (!abortRequested && !observedExit && signal.aborted) {
           abort();
         }
-        if (abortRequested && !observedExit) {
+        if (abortRequested && !observedExit && !abortFailure) {
           signal.removeEventListener("abort", abort);
           attachedSignal = undefined;
         }
       }
+    }
+    if (abortFailure) {
+      throw abortFailure.error;
     }
     registrationComplete = true;
     settleExit();

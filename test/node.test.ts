@@ -302,6 +302,48 @@ describe("spawnLocalPty", () => {
     expect(kill).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])(
+    "rolls back a failed listener kill when registration throws=%s",
+    async (registrationThrows) => {
+      const driver = new FakePtyDriver();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const add = signal.addEventListener.bind(signal);
+      const cleanup = vi.fn();
+      const killError = new Error("driver kill failed");
+      const registrationError = new Error("listener setup failed");
+      const kill = vi.fn().mockImplementationOnce(() => {
+        throw killError;
+      });
+      vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+        add(...args);
+        controller.abort();
+        if (registrationThrows) {
+          throw registrationError;
+        }
+      });
+
+      await expect(
+        spawnLocalPty({
+          command: "sh",
+          cwd: "/workspace",
+          signal,
+          driver: {
+            spawn: () => ({
+              ...driver.spawn(),
+              kill,
+              onData: () => ({ dispose: cleanup }),
+              onExit: () => ({ dispose: cleanup }),
+            }),
+          },
+        }),
+      ).rejects.toBe(registrationThrows ? registrationError : killError);
+      expect(kill).toHaveBeenCalledTimes(2);
+      expect(cleanup).toHaveBeenCalledTimes(2);
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("releases an abort listener installed after a synchronous exit", async () => {
     const driver = new FakePtyDriver();
     const controller = new AbortController();
