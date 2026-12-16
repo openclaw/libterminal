@@ -8,6 +8,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 - Deliver PTY cancellation that occurs while the abort listener is being installed.
 
+- Avoid sending a second PTY kill when abort listener registration fails after cancellation has already reached the driver.
+
 - Keep cancelling an active local stdio attachment when looking up or calling the terminal’s close method throws.
 
 - Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.

@@ -119,11 +119,13 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       terminal.write(decoded);
     }
   };
+  let killSent = false;
   const kill = (signal?: string) => {
     try {
       flushInput();
     } finally {
       terminal.kill(signal);
+      killSent = true;
     }
   };
   let dataSubscription: DisposableLike | undefined;
@@ -218,7 +220,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     } catch {
       // Preserve the registration failure.
     }
-    if (!observedExit) {
+    if (!observedExit && !killSent) {
       try {
         terminal.kill();
       } catch {
