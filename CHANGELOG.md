@@ -6,6 +6,28 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Read an injected Ghostty module once so the browser loader initializes the module selected by the caller.
+
+- Deliver PTY cancellation that occurs while the abort listener is being installed and release the spent listener before returning the session.
+
+- Reject PTY setup and retry cleanup if the driver throws during cancellation. Avoid sending a second kill when the driver already accepted cancellation.
+
+- Keep cancelling an active local stdio attachment when looking up or calling the terminal’s close method throws.
+
+- Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.
+
+- Keep the stream constructors and attachment function local to each evaluated stream entry. The browser entry still forwards the canonical stream attachment function.
+
+- Preserve stream read and write failures and cancellation when removing the abort listener throws. Ghostty controller attachments also preserve those outcomes when detaching the caller’s signal fails.
+
+- Cancel terminal creation promptly while Ghostty is loading and preserve the caller’s abort reason. Other callers can still use the shared runtime load.
+
+- Release a batch timer if registering it flushes or stops its batch, while preserving the timer for any replacement batch.
+
+- Honor batch flush intervals longer than the maximum native timer delay and cancel the pending wake when a clock read flushes or stops the publisher.
+
+- Preserve inherited status and status text when building Worker asset responses, and read caller headers once.
+
 - Report failures from overridden automatic batch flush and stop methods through `onError`, including synchronous throws.
 
 - Schedule later batch writes after a timer-triggered flush override rejects or defers delivery.

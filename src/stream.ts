@@ -1,4 +1,4 @@
-import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
+import { streamAttachment } from "./attachment.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
@@ -7,51 +7,7 @@ export type TerminalStreamTarget = {
   write(bytes: Uint8Array): void;
 };
 
-export async function attachTerminalStream(
-  target: TerminalStreamTarget,
-  source: AsyncIterable<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<void> {
-  const iterator = source[Symbol.asyncIterator]();
-  let aborted: AbortWaiter | undefined;
-  let completed = false;
-  try {
-    aborted = signal && new AbortWaiter(signal);
-    for (;;) {
-      if (signal?.aborted) {
-        return;
-      }
-      const result = aborted
-        ? await Promise.race([iterator.next(), aborted.next()])
-        : await iterator.next();
-      if (result === abortedResult || result.done) {
-        completed = result !== abortedResult;
-        return;
-      }
-      if (signal?.aborted) {
-        return;
-      }
-      target.write(result.value);
-    }
-  } finally {
-    if (!completed) {
-      try {
-        const returned = iterator.return?.();
-        if (aborted) {
-          await Promise.race([aborted.next(), returned]);
-        } else if (signal) {
-          // Listener installation failed. Start cleanup without blocking the setup error.
-          void ignoreCleanupFailure(returned);
-        } else {
-          await returned;
-        }
-      } catch {
-        // Incomplete streams have already failed or been aborted; preserve that outcome.
-      }
-    }
-    aborted?.dispose();
-  }
-}
+export const attachTerminalStream = streamAttachment();
 
 export type SlowSubscriberPolicy = "disconnect" | "drop-oldest";
 
@@ -278,6 +234,8 @@ export class TerminalFanout {
   }
 }
 
+const maxTimerDelay = 2_147_483_647;
+
 export type BatchPublisherOptions = {
   maxBatchBytes?: number;
   flushIntervalMs?: number;
@@ -296,6 +254,9 @@ async function runPublisherAction(
   }
 }
 
+const shortTimerGroup = Symbol("shortTimerGroup");
+const armShortTimer = Symbol("armShortTimer");
+
 export class BatchPublisher {
   private readonly sink: (bytes: Uint8Array) => Promise<void>;
   private readonly maxBatchBytes: number;
@@ -304,6 +265,7 @@ export class BatchPublisher {
   private chunks: Uint8Array[] = [];
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private [shortTimerGroup]?: { handles: Set<ReturnType<typeof setTimeout>>; fired: boolean };
   private pending: Promise<void> = Promise.resolve();
   private stopFlush?: Promise<void>;
   private failureReported = false;
@@ -370,14 +332,97 @@ export class BatchPublisher {
       );
       return;
     }
-    if (!this.timer) {
-      this.timer = setTimeout(() => {
-        this.timer = undefined;
-        void runPublisherAction(
-          () => this.flush(),
-          (error) => this.reportFailure(error),
-        );
-      }, this.flushIntervalMs);
+    if (this.timer !== undefined || this[shortTimerGroup]?.handles.size) {
+      return;
+    }
+    const interval = this.flushIntervalMs;
+    if (interval <= maxTimerDelay) {
+      this[armShortTimer](interval);
+      return;
+    }
+
+    const flush = () => {
+      this.timer = undefined;
+      void runPublisherAction(
+        () => this.flush(),
+        (error) => this.reportFailure(error),
+      );
+    };
+    const batch = this.chunks;
+    // Host timers accept a signed 32-bit delay. Recheck elapsed time after each slice.
+    let started: number;
+    const arm = (delay: number) => {
+      const previous = this.timer;
+      const next = setTimeout(checkDeadline, delay);
+      if (this.chunks !== batch || this.timer !== previous) {
+        clearTimeout(next);
+        return false;
+      }
+      this.timer = next;
+      return true;
+    };
+    const checkDeadline = () => {
+      try {
+        const remaining = interval - (performance.now() - started);
+        // Reading an instrumented clock can flush this batch and start another.
+        if (this.chunks !== batch) {
+          return;
+        }
+        if (remaining <= 0) {
+          flush();
+        } else {
+          arm(Math.min(maxTimerDelay, Math.ceil(remaining)));
+        }
+      } catch (error) {
+        if (this.chunks === batch) {
+          this.clearTimer();
+        }
+        this.reportFailure(error);
+      }
+    };
+    // Give a reentrant stop or flush a handle it can cancel during the first clock read.
+    if (!arm(maxTimerDelay)) {
+      return;
+    }
+    try {
+      started = performance.now();
+    } catch (error) {
+      if (this.chunks === batch) {
+        this.clearTimer();
+      }
+      throw error;
+    }
+  }
+
+  private [armShortTimer](interval: number): void {
+    // Reentrant registrations can reach the host in either order.
+    const batch = this.chunks;
+    const group = (this[shortTimerGroup] ??= { handles: new Set(), fired: false });
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    let delivered = false;
+    handle = setTimeout(() => {
+      delivered = true;
+      if (this[shortTimerGroup] !== group || group.fired) {
+        return;
+      }
+      group.fired = true;
+      if (handle !== undefined) {
+        group.handles.delete(handle);
+      }
+      void runPublisherAction(
+        () => {
+          this.clearTimer();
+          return this.chunks === batch ? this.flush() : Promise.resolve();
+        },
+        (error) => this.reportFailure(error),
+      );
+    }, interval);
+    if (!delivered) {
+      if (this[shortTimerGroup] === group && !group.fired) {
+        group.handles.add(handle);
+      } else {
+        clearTimeout(handle);
+      }
     }
   }
 
@@ -425,7 +470,14 @@ export class BatchPublisher {
     try {
       this.detachAbort();
     } finally {
-      await (this.stopFlush ?? this.pending);
+      try {
+        await (this.stopFlush ?? this.pending);
+      } finally {
+        // A deferred flush can use the deadline until it settles.
+        if (this.flushIntervalMs > maxTimerDelay) {
+          this.clearTimer();
+        }
+      }
     }
   }
 
@@ -444,7 +496,18 @@ export class BatchPublisher {
   }
 
   private clearTimer(): void {
-    if (!this.timer) {
+    const group = this[shortTimerGroup];
+    if (group) {
+      for (const handle of group.handles) {
+        clearTimeout(handle);
+        group.handles.delete(handle);
+      }
+      if (this[shortTimerGroup] === group) {
+        this[shortTimerGroup] = undefined;
+      }
+      return;
+    }
+    if (this.timer === undefined) {
       return;
     }
     clearTimeout(this.timer);

@@ -231,6 +231,119 @@ describe("spawnLocalPty", () => {
     expect(exitDispose).toHaveBeenCalledOnce();
   });
 
+  it.each(["before", "after"] as const)(
+    "kills the PTY once when cancellation happens %s abort listener installation",
+    async (phase) => {
+      const driver = new FakePtyDriver();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const add = signal.addEventListener.bind(signal);
+      vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+        if (phase === "before") {
+          controller.abort();
+        }
+        add(...args);
+        if (phase === "after") {
+          controller.abort();
+        }
+      });
+
+      const session = await spawnLocalPty({ command: "sh", cwd: "/workspace", driver, signal });
+      try {
+        expect(driver.kills).toEqual([undefined]);
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      } finally {
+        driver.emitExit(0, 0);
+        await session.exit;
+      }
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
+  it("preserves a registration failure after cancellation already killed the PTY", async () => {
+    const driver = new FakePtyDriver();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const add = signal.addEventListener.bind(signal);
+    const failure = new Error("registration failed");
+    vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+      add(...args);
+      controller.abort();
+      throw failure;
+    });
+
+    await expect(spawnLocalPty({ command: "sh", cwd: "/workspace", driver, signal })).rejects.toBe(
+      failure,
+    );
+    expect(driver.kills).toEqual([undefined]);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  });
+
+  it("retries PTY cleanup when the driver's cancellation kill throws", async () => {
+    const driver = new FakePtyDriver();
+    const controller = new AbortController();
+    const failure = new Error("driver kill failed");
+    const kill = vi.fn().mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(
+      spawnLocalPty({
+        command: "sh",
+        cwd: "/workspace",
+        signal: controller.signal,
+        driver: {
+          spawn: () => {
+            controller.abort();
+            return { ...driver.spawn(), kill };
+          },
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(kill).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])(
+    "rolls back a failed listener kill when registration throws=%s",
+    async (registrationThrows) => {
+      const driver = new FakePtyDriver();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const add = signal.addEventListener.bind(signal);
+      const cleanup = vi.fn();
+      const killError = new Error("driver kill failed");
+      const registrationError = new Error("listener setup failed");
+      const kill = vi.fn().mockImplementationOnce(() => {
+        throw killError;
+      });
+      vi.spyOn(signal, "addEventListener").mockImplementation((...args) => {
+        add(...args);
+        controller.abort();
+        if (registrationThrows) {
+          throw registrationError;
+        }
+      });
+
+      await expect(
+        spawnLocalPty({
+          command: "sh",
+          cwd: "/workspace",
+          signal,
+          driver: {
+            spawn: () => ({
+              ...driver.spawn(),
+              kill,
+              onData: () => ({ dispose: cleanup }),
+              onExit: () => ({ dispose: cleanup }),
+            }),
+          },
+        }),
+      ).rejects.toBe(registrationThrows ? registrationError : killError);
+      expect(kill).toHaveBeenCalledTimes(2);
+      expect(cleanup).toHaveBeenCalledTimes(2);
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
   it("releases an abort listener installed after a synchronous exit", async () => {
     const driver = new FakePtyDriver();
     const controller = new AbortController();
@@ -834,6 +947,86 @@ describe("attachLocalStdio", () => {
     expect(reasons).toEqual(["aborted"]);
   });
 
+  describe.each(["lookup", "call"] as const)("when terminal.close throws during %s", (failure) => {
+    it.each(["before attachment", "during setup", "during output"] as const)(
+      "preserves the close contract when cancelled %s",
+      async (phase) => {
+        const controller = new AbortController();
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        const next = vi.fn(() => {
+          controller.abort();
+          return Promise.resolve({ done: true as const, value: undefined });
+        });
+        const cause = new Error("terminal close failed");
+        const close = vi.fn((_reason?: string): Promise<void> => {
+          throw cause;
+        });
+        let lookups = 0;
+        const terminal = {
+          output: { [Symbol.asyncIterator]: () => ({ next }) },
+          get close() {
+            lookups++;
+            if (failure === "lookup") {
+              throw cause;
+            }
+            return close;
+          },
+        };
+        if (phase === "before attachment") {
+          controller.abort();
+        } else if (phase === "during setup") {
+          Object.defineProperty(stdin, "isTTY", {
+            get() {
+              controller.abort();
+              return false;
+            },
+          });
+        }
+        try {
+          const attached = attachLocalStdio(terminal, {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            signal: controller.signal,
+          });
+          if (phase === "before attachment") {
+            await expect(attached).rejects.toBe(cause);
+          } else {
+            await expect(attached).resolves.toBeUndefined();
+          }
+          expect(next).toHaveBeenCalledTimes(phase === "during output" ? 1 : 0);
+          expect(lookups).toBe(1);
+          expect(close.mock.calls).toEqual(failure === "lookup" ? [] : [["aborted"]]);
+          expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+        } finally {
+          stdin.destroy();
+          stdout.destroy();
+        }
+      },
+    );
+  });
+
+  it("observes the active close rejection through the returned promise", async () => {
+    const controller = new AbortController();
+    const stdio = testStdio();
+    const readCatch = vi.fn(() => {
+      throw new Error("unexpected catch lookup");
+    });
+    const close = vi.fn(() => {
+      const result = Promise.reject<void>(new Error("terminal close failed"));
+      return Object.defineProperty(result, "catch", { get: readCatch });
+    });
+    const attached = attachLocalStdio(
+      { output: neverOutput(), close },
+      { signal: controller.signal, stdin: stdio.stdin, stdout: stdio.stdout },
+    );
+    controller.abort();
+    expect(close).toHaveBeenCalledExactlyOnceWith("aborted");
+    await attached;
+    await setImmediate();
+    expect(readCatch).not.toHaveBeenCalled();
+  });
+
   it("stops waiting for idle output and cleans up on a later abort", async () => {
     const controller = new AbortController();
     const reasons: Array<string | undefined> = [];
@@ -1036,6 +1229,44 @@ describe("attachLocalStdio", () => {
     stdin.emit("error", error);
     await expect(attached).rejects.toBe(error);
   });
+
+  it.each(["lookup", "call"] as const)(
+    "suppresses a synchronous return %s failure after cancellation",
+    async (phase) => {
+      const controller = new AbortController();
+      const stdio = testStdio();
+      const failure = new Error("return failed");
+      const close = vi.fn(async () => undefined);
+      const returned = vi.fn(() => {
+        throw failure;
+      });
+      let started!: () => void;
+      const reading = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const iterator = {
+        next: () => {
+          started();
+          return new Promise<IteratorResult<Uint8Array>>(() => undefined);
+        },
+        get return() {
+          if (phase === "lookup") {
+            throw failure;
+          }
+          return returned;
+        },
+      };
+      const output = { [Symbol.asyncIterator]: () => iterator };
+      const attached = attachLocalStdio({ output, close }, { ...stdio, signal: controller.signal });
+
+      await reading;
+      controller.abort();
+      await expect(attached).resolves.toBeUndefined();
+      expect(close).toHaveBeenCalledExactlyOnceWith("aborted");
+      expect(returned).toHaveBeenCalledTimes(phase === "call" ? 1 : 0);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    },
+  );
 
   it("suppresses iterator cleanup failures after an abort", async () => {
     const controller = new AbortController();

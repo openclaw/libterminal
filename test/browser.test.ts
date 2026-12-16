@@ -430,26 +430,115 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
-  it("preserves abort reasons raised while Ghostty is loading", async () => {
-    const controller = new AbortController();
-    const reason = new Error("cancelled by caller");
-    let finishLoad: ((value: unknown) => void) | undefined;
-    const loaded = new Promise((resolve) => {
-      finishLoad = resolve;
-    });
-    const module = {
-      Ghostty: { load: () => loaded },
-    } as unknown as typeof import("ghostty-web");
+  it.each(["resolve", "reject"])(
+    "settles cancellation before a Ghostty load can %s",
+    async (outcome) => {
+      const abort = new AbortController();
+      const reason = new Error("cancelled by caller");
+      const statuses: string[] = [];
+      let finish!: () => void;
+      const loaded = new Promise((resolve, reject) => {
+        finish = () =>
+          outcome === "resolve" ? resolve({}) : reject(new Error("late load failure"));
+      });
+      const construct = vi.fn();
+      const module = { Ghostty: { load: () => loaded }, Terminal: construct } as never;
+      const created = createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtimeOptions: { module },
+        signal: abort.signal,
+        onStatus: ({ state }) => statuses.push(state),
+      }).catch((error: unknown) => error);
+      abort.abort(reason);
+      const first = await Promise.race([created, setImmediate("still loading")]);
+      finish();
+      expect(await created).toBe(reason);
+      expect(first).toBe(reason);
+      expect(statuses).toEqual(["loading"]);
+      expect(construct).not.toHaveBeenCalled();
+      expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
+    },
+  );
 
+  it("ignores a dispatched abort event when the caller signal is still active", async () => {
+    const abort = new AbortController();
+    let finish!: (value: unknown) => void;
+    const module = {
+      Ghostty: {
+        load: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      },
+      Terminal: TestGhosttyTerminal,
+      FitAddon: TestGhosttyFitAddon,
+    } as never;
     const created = createGhosttyTerminal({
       parent: {} as HTMLElement,
       runtimeOptions: { module },
-      signal: controller.signal,
+      signal: abort.signal,
+      autoFit: false,
     });
-    controller.abort(reason);
-    finishLoad?.({});
+    abort.signal.dispatchEvent(new Event("abort"));
+    finish({});
+    (await created).dispose();
+    expect(abort.signal.aborted).toBe(false);
+  });
 
-    await expect(created).rejects.toBe(reason);
+  it.each(["forwarded", "without any"])(
+    "observes startup cancellation with a %s signal",
+    async (kind) => {
+      const native = new AbortController();
+      const signal = new Proxy(native.signal, {
+        get(target, key) {
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+      try {
+        if (kind === "without any") {
+          Object.defineProperty(AbortSignal, "any", { configurable: true, value: undefined });
+        }
+        let finish!: () => void;
+        const loaded = new Promise((resolve) => {
+          finish = () => resolve({});
+        });
+        const module = { Ghostty: { load: () => loaded } } as never;
+        const reason = new Error("forwarded cancellation");
+        const pending = createGhosttyTerminal({
+          parent: {} as HTMLElement,
+          runtimeOptions: { module },
+          signal: kind === "forwarded" ? signal : native.signal,
+        }).catch((error: unknown) => error);
+        native.signal.dispatchEvent(new Event("abort"));
+        native.abort(reason);
+        const first = await Promise.race([pending, setImmediate("still loading")]);
+        finish();
+        expect(first).toBe(reason);
+        expect(await pending).toBe(reason);
+        expect(getEventListeners(native.signal, "abort")).toHaveLength(0);
+      } finally {
+        if (kind === "without any" && descriptor) {
+          Object.defineProperty(AbortSignal, "any", descriptor);
+        }
+      }
+    },
+  );
+
+  it("preserves a NaN cancellation reason while loading", async () => {
+    const abort = new AbortController();
+    const onStatus = vi.fn();
+    const module = { Ghostty: { load: () => new Promise(() => {}) } } as never;
+    const created = createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtimeOptions: { module },
+      signal: abort.signal,
+      onStatus,
+    });
+    abort.abort(NaN);
+    await expect(created).rejects.toBe(NaN);
+    expect(onStatus.mock.calls).toEqual([[{ state: "loading" }]]);
   });
 
   it("preserves an explicit null abort reason during startup", async () => {
@@ -590,6 +679,88 @@ describe("createGhosttyTerminal", () => {
     }
   });
 
+  it.each(["read", "abort"] as const)(
+    "preserves the controller attachment %s outcome when detaching the caller fails",
+    async (outcome) => {
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: {
+          ghostty: {},
+          Terminal: TestGhosttyTerminal,
+          FitAddon: TestGhosttyFitAddon,
+        } as never,
+      });
+      const caller = new AbortController();
+      const signal = caller.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        remove(...args);
+        throw new Error("caller listener removal failed");
+      });
+      const failure = new Error("source read failed");
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            if (outcome === "read") {
+              throw failure;
+            }
+            return new Promise<never>(() => {});
+          },
+        }),
+      };
+      try {
+        const attached = terminal.attach(source, signal);
+        if (outcome === "abort") {
+          caller.abort();
+          await expect(attached).resolves.toBeUndefined();
+        } else {
+          await expect(attached).rejects.toBe(failure);
+        }
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      } finally {
+        terminal.dispose();
+      }
+    },
+  );
+
+  it.each(["ended status", "listener removal"] as const)(
+    "reports a removal error after EOF when the caller aborts during %s",
+    async (phase) => {
+      const caller = new AbortController();
+      const terminal = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: {
+          ghostty: {},
+          Terminal: TestGhosttyTerminal,
+          FitAddon: TestGhosttyFitAddon,
+        } as never,
+        onStatus: ({ state }) => {
+          if (state === "ended" && phase === "ended status") {
+            caller.abort();
+          }
+        },
+      });
+      const signal = caller.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const failure = new Error("cleanup after EOF failed");
+      vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        if (phase === "listener removal") {
+          caller.abort();
+        }
+        remove(...args);
+        throw failure;
+      });
+      try {
+        await expect(terminal.attach(chunks(), signal)).rejects.toBe(failure);
+        expect(signal.aborted).toBe(true);
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      } finally {
+        terminal.dispose();
+      }
+    },
+  );
+
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,
@@ -685,6 +856,50 @@ describe("attachTerminalStream", () => {
       expect(returned).toHaveBeenCalledOnce();
       expect(readCatch).not.toHaveBeenCalled();
       expect(next).not.toHaveBeenCalled();
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    },
+  );
+
+  it.each(["read", "write", "abort", "end"] as const)(
+    "settles a %s outcome when removing the abort listener throws",
+    async (outcome) => {
+      const abort = new AbortController();
+      const signal = abort.signal;
+      const remove = signal.removeEventListener.bind(signal);
+      const failure = new Error("stream failed");
+      const removal = new Error("listener removal failed");
+      const cleanup = vi.spyOn(signal, "removeEventListener").mockImplementation((...args) => {
+        remove(...args);
+        throw removal;
+      });
+      if (outcome === "abort") {
+        abort.abort();
+      }
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            if (outcome === "read") {
+              throw failure;
+            }
+            return { done: outcome === "end", value: new Uint8Array([1]) };
+          },
+        }),
+      };
+      const attached = attachTerminalStream(
+        {
+          write() {
+            throw failure;
+          },
+        },
+        source,
+        signal,
+      );
+      if (outcome === "abort") {
+        await expect(attached).resolves.toBeUndefined();
+      } else {
+        await expect(attached).rejects.toBe(outcome === "end" ? removal : failure);
+      }
+      expect(cleanup).toHaveBeenCalledOnce();
       expect(getEventListeners(signal, "abort")).toHaveLength(0);
     },
   );

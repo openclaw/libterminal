@@ -24,7 +24,43 @@ export function createGhosttyAssetResponse(pathname: string, init?: ResponseInit
   }
   const headers = new Headers(init?.headers);
   headers.set("content-type", asset.contentType);
-  return new Response(decodedAsset(pathname, asset.base64), { ...init, headers });
+  return new Response(decodedAsset(pathname, asset.base64), assetResponseInit(init, headers));
+}
+
+function assetResponseInit(init: ResponseInit | undefined, headers: Headers): ResponseInit {
+  if (!init) {
+    return { headers };
+  }
+  // Retain Worker-specific enumerable options while skipping the headers already validated above.
+  const options: Record<PropertyKey, unknown> = Object.create(null);
+  const readStatus = () => {
+    if (!Object.hasOwn(options, "status")) {
+      options.status = init.status;
+    }
+  };
+  const keys = Reflect.ownKeys(init);
+  let statusHasOwnSlot = keys.includes("status");
+  for (const key of keys) {
+    const enumerable = Object.prototype.propertyIsEnumerable.call(init, key);
+    if (key === "status") {
+      statusHasOwnSlot = enumerable;
+    }
+    if (!enumerable || key === "headers") {
+      continue;
+    }
+    if (key === "statusText" && !statusHasOwnSlot) {
+      readStatus();
+    }
+    if (!Object.hasOwn(options, key)) {
+      options[key] = Reflect.get(init, key);
+    }
+  }
+  // Native Response instances expose both members on their prototype.
+  readStatus();
+  if (!Object.hasOwn(options, "statusText")) {
+    options.statusText = init.statusText;
+  }
+  return Object.assign(options, { headers });
 }
 
 function decodedAsset(pathname: string, base64: string): Uint8Array<ArrayBuffer> {

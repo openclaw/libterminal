@@ -374,6 +374,380 @@ describe("TerminalFanout", () => {
 });
 
 describe("BatchPublisher", () => {
+  it("waits for the configured interval across native timer boundaries", async () => {
+    vi.useFakeTimers();
+    const maxDelay = 2_147_483_647;
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2 * maxDelay + 3 });
+    try {
+      publisher.write(Uint8Array.of(1));
+      await vi.advanceTimersByTimeAsync(maxDelay);
+      expect(sink).not.toHaveBeenCalled();
+      publisher.write(Uint8Array.of(2));
+      await vi.advanceTimersByTimeAsync(maxDelay + 2);
+      expect(sink).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1, 2));
+    } finally {
+      await publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["stop", "replace"] as const)(
+    "releases an obsolete short timer after a reentrant %s",
+    async (action) => {
+      vi.useFakeTimers();
+      const schedule = globalThis.setTimeout;
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 40 });
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      let settled: Promise<void> | undefined;
+      try {
+        timer.mockImplementationOnce((callback, delay) => {
+          const handle = schedule(callback, delay);
+          if (action === "stop") {
+            settled = publisher.stop();
+          } else {
+            vi.advanceTimersByTime(10);
+            settled = publisher.flush();
+            publisher.write(Uint8Array.of(2));
+          }
+          return handle;
+        });
+        publisher.write(Uint8Array.of(1));
+        expect(settled).toBeDefined();
+        await settled;
+        expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1));
+        expect(vi.getTimerCount()).toBe(action === "stop" ? 0 : 1);
+        if (action === "replace") {
+          await vi.advanceTimersByTimeAsync(39);
+          expect(sink).toHaveBeenCalledTimes(1);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(sink).toHaveBeenNthCalledWith(2, Uint8Array.of(2));
+        }
+      } finally {
+        timer.mockRestore();
+        await publisher.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["append", "append before return", "replace before return"] as const)(
+    "honors the owning batch deadline during reentrant registration (%s)",
+    async (action) => {
+      vi.useFakeTimers();
+      const schedule = globalThis.setTimeout;
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 40 });
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      try {
+        timer.mockImplementationOnce((callback, delay) => {
+          const handle = schedule(callback, delay);
+          vi.advanceTimersByTime(10);
+          if (action === "replace before return") {
+            void publisher.flush();
+          }
+          publisher.write(Uint8Array.of(2));
+          if (action !== "append") {
+            // The outer registration has not returned its handle at t=40.
+            vi.advanceTimersByTime(30);
+          }
+          return handle;
+        });
+        publisher.write(Uint8Array.of(1));
+        await vi.advanceTimersByTimeAsync(action === "append" ? 30 : 0);
+        if (action !== "replace before return") {
+          expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1, 2));
+          expect(vi.getTimerCount()).toBe(0);
+        } else {
+          expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1));
+          expect(vi.getTimerCount()).toBe(1);
+          await vi.advanceTimersByTimeAsync(10);
+          expect(sink).toHaveBeenNthCalledWith(2, Uint8Array.of(2));
+        }
+      } finally {
+        timer.mockRestore();
+        await publisher.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "uses the first registered short deadline (deferred %s)",
+    async (defer) => {
+      vi.useFakeTimers();
+      const schedule = globalThis.setTimeout;
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 40 });
+      const flush = vi.spyOn(publisher, "flush");
+      if (defer) {
+        flush.mockResolvedValueOnce(undefined);
+      }
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      try {
+        timer.mockImplementationOnce((callback, delay) => {
+          vi.advanceTimersByTime(10);
+          publisher.write(Uint8Array.of(2));
+          vi.advanceTimersByTime(10);
+          return schedule(callback, delay);
+        });
+        publisher.write(Uint8Array.of(1));
+        await vi.advanceTimersByTimeAsync(29);
+        expect(flush).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(flush).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(flush).toHaveBeenCalledTimes(1);
+        if (defer) {
+          expect(sink).not.toHaveBeenCalled();
+          await publisher.flush();
+        }
+        expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1, 2));
+      } finally {
+        timer.mockRestore();
+        flush.mockRestore();
+        await publisher.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("preserves subclass members and the flush receiver when arming a short timer", async () => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const receivers: BatchPublisher[] = [];
+    class Publisher extends BatchPublisher {
+      shortTimers = 0;
+      armShortTimer() {
+        this.shortTimers++;
+      }
+      override async flush(): Promise<void> {
+        receivers.push(this);
+        await super.flush();
+      }
+    }
+    const publisher = new Proxy(new Publisher(sink, { flushIntervalMs: 1 }), {});
+    try {
+      publisher.write(Uint8Array.of(3));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(3));
+      expect(publisher.shortTimers).toBe(0);
+      expect(receivers).toHaveLength(1);
+      expect(receivers[0]).toBe(publisher);
+    } finally {
+      await publisher.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes on the first timer wake after a long deadline has passed", async () => {
+    vi.useFakeTimers();
+    const now = vi.spyOn(performance, "now").mockReturnValue(500);
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    try {
+      publisher.write(Uint8Array.of(3));
+      now.mockReturnValue(2_147_483_648 + 600);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(3));
+    } finally {
+      await publisher.stop();
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["initial", "wake"] as const)("stays stopped during the %s clock read", async (phase) => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    const now = vi.spyOn(performance, "now");
+    let stopped: Promise<void> | undefined;
+    const stopDuringRead = () => {
+      now.mockImplementationOnce(() => {
+        stopped = publisher.stop();
+        return 0;
+      });
+    };
+    try {
+      if (phase === "initial") {
+        stopDuringRead();
+      }
+      publisher.write(Uint8Array.of(9));
+      if (phase === "wake") {
+        stopDuringRead();
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      expect(stopped).toBeDefined();
+      await stopped;
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(9));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["initial", "wake"] as const)(
+    "releases the timer if the %s clock read throws",
+    async (phase) => {
+      vi.useFakeTimers();
+      const reason = new Error("clock unavailable");
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const onError = vi.fn();
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648, onError });
+      const now = vi.spyOn(performance, "now");
+      const failRead = () =>
+        now.mockImplementationOnce(() => {
+          throw reason;
+        });
+      try {
+        if (phase === "initial") {
+          failRead();
+          expect(() => publisher.write(Uint8Array.of(3))).toThrow(reason);
+        } else {
+          publisher.write(Uint8Array.of(3));
+          failRead();
+          await vi.advanceTimersToNextTimerAsync();
+          expect(onError).toHaveBeenCalledExactlyOnceWith(reason);
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        await publisher.stop();
+        expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(3));
+      } finally {
+        now.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps a replacement batch pending when the previous wake resumes", async () => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    const now = vi.spyOn(performance, "now");
+    try {
+      publisher.write(Uint8Array.of(1));
+      now.mockImplementationOnce(() => {
+        void publisher.flush();
+        publisher.write(Uint8Array.of(2));
+        return 2_147_483_650;
+      });
+      await vi.advanceTimersToNextTimerAsync();
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1));
+      await publisher.stop();
+      expect(sink).toHaveBeenNthCalledWith(2, Uint8Array.of(2));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets a pending stop use the long deadline to forward its flush", async () => {
+    vi.useFakeTimers();
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648 });
+    let finish!: () => void;
+    const delivered = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const flush = publisher.flush.bind(publisher);
+    const override = vi
+      .spyOn(publisher, "flush")
+      .mockImplementationOnce(() => delivered)
+      .mockImplementationOnce(async () => {
+        await flush();
+        finish();
+      });
+    try {
+      publisher.write(Uint8Array.of(7));
+      const stop = publisher.stop();
+      await vi.advanceTimersByTimeAsync(2_147_483_648);
+      expect(override).toHaveBeenCalledTimes(2);
+      await stop;
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(7));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      finish();
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases an owned long timer once an overridden stop flush settles", async () => {
+    vi.useFakeTimers();
+    const publisher = new BatchPublisher(async () => {}, { flushIntervalMs: 2_147_483_648 });
+    vi.spyOn(publisher, "flush").mockResolvedValueOnce(undefined);
+    let stop: Promise<void> | undefined;
+    const now = vi.spyOn(performance, "now").mockImplementationOnce(() => {
+      stop = publisher.stop();
+      return 0;
+    });
+    try {
+      publisher.write(Uint8Array.of(1));
+      expect(stop).toBeDefined();
+      await stop;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    "recovers from a failed long timer rearm, replacement %s",
+    async (replace) => {
+      vi.useFakeTimers();
+      const reason = new Error("rearm failed");
+      const sink = vi.fn(async (_batch: Uint8Array) => {});
+      const onError = vi.fn();
+      const publisher = new BatchPublisher(sink, { flushIntervalMs: 2_147_483_648, onError });
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      try {
+        publisher.write(Uint8Array.of(1));
+        timer.mockImplementationOnce(() => {
+          if (replace) {
+            void publisher.flush();
+            publisher.write(Uint8Array.of(2));
+          }
+          throw reason;
+        });
+        await vi.advanceTimersToNextTimerAsync();
+        expect(onError).toHaveBeenCalledExactlyOnceWith(reason);
+        expect(vi.getTimerCount()).toBe(replace ? 1 : 0);
+        publisher.write(Uint8Array.of(3));
+        await vi.advanceTimersByTimeAsync(2_147_483_648);
+        const batches = sink.mock.calls.map(([chunk]) => Array.from(chunk));
+        expect(batches).toEqual(replace ? [[1], [2, 3]] : [[1, 3]]);
+        await publisher.stop();
+      } finally {
+        timer.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("cancels a rearmed long timer when the publisher stops", async () => {
+    vi.useFakeTimers();
+    const maxDelay = 2_147_483_647;
+    const sink = vi.fn(async (_batch: Uint8Array) => {});
+    const publisher = new BatchPublisher(sink, { flushIntervalMs: maxDelay + 100 });
+    try {
+      publisher.write(Uint8Array.of(1));
+      await vi.advanceTimersByTimeAsync(maxDelay);
+      expect(sink).not.toHaveBeenCalled();
+      await publisher.stop();
+      expect(sink).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("flushes at the number of owned bytes even when the producer shadows byteLength", async () => {
     const batches: Uint8Array[] = [];
     const publisher = new BatchPublisher(

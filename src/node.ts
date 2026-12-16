@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, AbortWaiter, ignoreCleanupFailure } from "./abort.js";
+import { abortedResult, ignoreCleanupFailure } from "./abort.js";
+import { AbortWaiter } from "./attachment.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { createStreamingTextDecoder } from "./bytes.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
@@ -118,11 +119,13 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       terminal.write(decoded);
     }
   };
+  let killSent = false;
   const kill = (signal?: string) => {
     try {
       flushInput();
     } finally {
       terminal.kill(signal);
+      killSent = true;
     }
   };
   let dataSubscription: DisposableLike | undefined;
@@ -135,12 +138,23 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     rejectExit = reject;
   });
   let registrationFailed = false;
+  let abortRequested = false;
+  let registrationComplete = false;
+  let abortFailure: { error: unknown } | undefined;
   const abort = () => {
-    if (!registrationFailed && !observedExit) {
-      kill();
+    if (!registrationFailed && !observedExit && !abortRequested) {
+      abortRequested = true;
+      try {
+        kill();
+      } catch (error) {
+        if (registrationComplete) {
+          throw error;
+        }
+        // EventTarget reports listener throws outside the registration call.
+        abortFailure = { error };
+      }
     }
   };
-  let registrationComplete = false;
   let attachedSignal: AbortSignal | undefined;
   const disposeSubscriptions = () => {
     try {
@@ -196,7 +210,17 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
       } else if (signal && !observedExit) {
         attachedSignal = signal;
         signal.addEventListener("abort", abort, { once: true });
+        if (!abortRequested && !observedExit && signal.aborted) {
+          abort();
+        }
+        if (abortRequested && !observedExit && !abortFailure) {
+          signal.removeEventListener("abort", abort);
+          attachedSignal = undefined;
+        }
       }
+    }
+    if (abortFailure) {
+      throw abortFailure.error;
     }
     registrationComplete = true;
     settleExit();
@@ -212,7 +236,7 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
     } catch {
       // Preserve the registration failure.
     }
-    if (!observedExit) {
+    if (!observedExit && !killSent) {
       try {
         terminal.kill();
       } catch {
@@ -441,7 +465,11 @@ export async function attachLocalStdio(
   const abort = () => {
     if (!closeRequested) {
       closeRequested = true;
-      void terminal.close("aborted").catch(noop);
+      try {
+        void ignoreCleanupFailure(terminal.close("aborted"));
+      } catch {
+        // Closing is best-effort once the attachment is handling cancellation.
+      }
     }
   };
   let stdoutErrorSeen = false;
@@ -535,7 +563,7 @@ export async function attachLocalStdio(
     }
     try {
       if (output && !outputCompleted) {
-        const returned = output.return?.();
+        const returned = returnStdioOutput(output, signal);
         if (signal?.aborted) {
           void ignoreCleanupFailure(returned);
         } else {
@@ -611,6 +639,17 @@ function terminalSize(stdout: NodeJS.WriteStream): TerminalSize {
   });
 }
 
+function returnStdioOutput(output: AsyncIterator<Uint8Array>, signal?: AbortSignal) {
+  try {
+    return output.return?.();
+  } catch (error) {
+    if (!signal?.aborted) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
 function writeToStream(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<void> {
   return new Promise((resolve, reject) => {
     stream.write(bytes, (error) => {
@@ -642,5 +681,3 @@ function throwIfAborted(signal?: AbortSignal): void {
     throw signal.reason;
   }
 }
-
-function noop(): void {}
