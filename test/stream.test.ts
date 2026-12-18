@@ -77,6 +77,27 @@ describe("BoundedReplayBuffer", () => {
     expect(text(replay.snapshot())).toBe("23456");
   });
 
+  it("keeps chunk boundaries and independent snapshots while the oldest chunk shrinks", () => {
+    const replay = new BoundedReplayBuffer(16);
+    replay.append(bytes("abcdefghijklmnop"));
+    const digits = Array.from("0123456789");
+    const parts = () => replay.snapshot().map((chunk) => text([chunk]));
+    for (const letter of digits) {
+      replay.append(bytes(letter));
+      const snapshot = replay.snapshot();
+      expect(snapshot[0].buffer.byteLength).toBe(snapshot[0].byteLength);
+      snapshot[0].fill(0);
+    }
+    expect(parts()).toEqual(["klmnop", ...digits]);
+    replay.append(bytes("abcdefgh"));
+    expect(parts()).toEqual([...digits.slice(2), "abcdefgh"]);
+    replay.clear();
+    expect(replay.byteLength).toBe(0);
+    expect(replay.snapshot()).toEqual([]);
+    replay.append(bytes("after"));
+    expect(replay.snapshot()).toEqual([bytes("after")]);
+  });
+
   it("trims a large fragmented buffer", () => {
     const limit = 100_000;
     const replay = new BoundedReplayBuffer(limit);
@@ -185,6 +206,29 @@ describe("TerminalFanout", () => {
     }
     expect(chunks.map((chunk) => text([chunk]))).toEqual(["fg", "hij"]);
     expect(dropped).toEqual([2, 3]);
+  });
+
+  it("preserves replay and live order through repeated eviction, reads and close", async () => {
+    const fanout = new TerminalFanout({
+      replayBytes: 32,
+      subscriberBufferBytes: 32,
+      slowSubscriberPolicy: "drop-oldest",
+    });
+    const live = fanout.subscribe("live")[Symbol.asyncIterator]();
+    for (let index = 0; index < 256; index++) {
+      fanout.publish(Uint8Array.of(index));
+      if (index % 2 === 1 && index >= 31) {
+        expect(await live.next()).toEqual({ done: false, value: Uint8Array.of(index - 31) });
+      }
+    }
+    const replay = fanout.subscribe("replay");
+    fanout.close();
+    const expected = Array.from({ length: 32 }, (_, index) => Uint8Array.of(index + 224));
+    expect(await collectTerminalOutput(replay)).toEqual(expected);
+    for (const value of expected.slice(1)) {
+      expect(await live.next()).toEqual({ done: false, value });
+    }
+    expect((await live.next()).done).toBe(true);
   });
 
   it.each(["queued", "waiting", "overflow"])(
