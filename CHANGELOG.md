@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Reduce copying when small writes displace old terminal output or a subscriber drains a long queue.
+
 - Read an injected Ghostty module once so the browser loader initializes the module selected by the caller.
 
 - Deliver PTY cancellation that occurs while the abort listener is being installed and release the spent listener before returning the session.

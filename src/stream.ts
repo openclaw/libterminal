@@ -1,5 +1,5 @@
 import { streamAttachment } from "./attachment.js";
-import { AsyncByteQueue } from "./byte-queue.js";
+import { AsyncByteQueue, ByteChunks } from "./byte-queue.js";
 import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
 import { LibterminalError } from "./index.js";
 
@@ -31,8 +31,7 @@ export type TerminalSubscription = AsyncIterable<Uint8Array> & {
 
 export class BoundedReplayBuffer {
   readonly maxBytes: number;
-  private chunks: Uint8Array[] = [];
-  private storedBytes = 0;
+  private chunks = new ByteChunks();
 
   constructor(maxBytes = 512 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
@@ -43,7 +42,7 @@ export class BoundedReplayBuffer {
   }
 
   get byteLength(): number {
-    return this.storedBytes;
+    return this.chunks.byteLength;
   }
 
   append(bytes: Uint8Array): void {
@@ -53,36 +52,19 @@ export class BoundedReplayBuffer {
     }
     // Buffer.slice() aliases its source; always take ownership of retained bytes.
     const chunk = copyByteSuffix(bytes, length, this.maxBytes);
+    if (chunk.byteLength === this.maxBytes) {
+      this.chunks = new ByteChunks();
+    }
     this.chunks.push(chunk);
-    this.storedBytes += chunk.byteLength;
-    this.trim();
+    this.chunks.trimReplay(this.maxBytes);
   }
 
   snapshot(): Uint8Array[] {
-    return this.chunks.map((chunk) => chunk.slice());
+    return this.chunks.snapshot();
   }
 
   clear(): void {
-    this.chunks = [];
-    this.storedBytes = 0;
-  }
-
-  private trim(): void {
-    let removedChunks = 0;
-    while (this.storedBytes > this.maxBytes) {
-      const chunk = this.chunks[removedChunks];
-      const excess = this.storedBytes - this.maxBytes;
-      if (excess >= chunk.byteLength) {
-        removedChunks += 1;
-        this.storedBytes -= chunk.byteLength;
-      } else {
-        this.chunks[removedChunks] = chunk.slice(excess);
-        this.storedBytes -= excess;
-      }
-    }
-    if (removedChunks > 0) {
-      this.chunks.splice(0, removedChunks);
-    }
+    this.chunks = new ByteChunks();
   }
 }
 
