@@ -73,6 +73,20 @@ for code, protocol, test, package, or workflow changes.
 - Never commit credentials, private paths, private hosts, or unredacted logs.
 - Use conventional commit and pull request titles such as `fix(protocol): ...`.
 
+## Temporary Checkouts And Guest Images
+
+- Create each temporary checkout, guest image, or qualification tree under one
+  task-owned root from `mktemp -d`, named `<repo>-<purpose>.XXXXXX`.
+- Delete a root as soon as its result is recorded and no queued run, publisher,
+  or resume step still names it. Record the result, not the tree.
+- If you must keep a root, record its path and its consumer in the campaign
+  state. Delete it when that consumer finishes.
+- Before you create a tree or guest larger than about 5 GB, check free space on
+  that volume. If free space would fall below 50 GB, first delete your own
+  finished roots. If that is not enough, stop and report.
+- Measure reclaimed space with `df` before and after. `du` overcounts APFS
+  clones.
+
 ## Review And Release
 
 - Before handing off non-trivial changes, follow the [P0–P3 review rule](CONTRIBUTING.md#independent-review).
