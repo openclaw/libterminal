@@ -43,7 +43,7 @@ jobs:
           - xcode-27
           - windows-latest
         include:
-          - node: "26.12.1"
+          - node: "26.15.1"
             os: ubuntu-latest
     steps:
       - name: Check out
