@@ -64,6 +64,13 @@ for code, protocol, test, package, or workflow changes.
 ## Change Rules
 
 - Keep changes focused. Do not mix unrelated cleanup into a feature or fix.
+- Omit explanatory source comments, including prose-only JSDoc. Use clear names
+  and test invariants such as the WebSocket close-reason limit and browser
+  recovery.
+- Preserve documentation files, legal notices, shebangs, required type tags,
+  and compiler, build, lint and coverage directives. Keep comments whose text
+  a tool or fixture consumes. Remove blank lines and trailing spaces left by
+  the deleted comments.
 - Update tests for behavior changes and regression fixes.
 - Update `CHANGELOG.md` under `Unreleased` for user-visible, compatibility,
   security, or operational changes.
