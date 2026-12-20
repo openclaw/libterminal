@@ -1511,6 +1511,7 @@ describe("TerminalHubClient", () => {
       client.connect();
       emitter.emit(event, {});
       expect(client.isOpen).toBe(true);
+      expect(socket.send).toHaveBeenCalledOnce();
       expect(onOpen).toHaveBeenCalledOnce();
       expect(onClose).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();
