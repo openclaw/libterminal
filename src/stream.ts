@@ -50,7 +50,6 @@ export class BoundedReplayBuffer {
     if (length === 0 || this.maxBytes === 0) {
       return;
     }
-    // Buffer.slice() aliases its source; always take ownership of retained bytes.
     const chunk = copyByteSuffix(bytes, length, this.maxBytes);
     if (chunk.byteLength === this.maxBytes) {
       this.chunks = new ByteChunks();
@@ -107,7 +106,6 @@ export class TerminalFanout {
     }
     const view = fixedByteView(bytes, length);
     this.replay.append(view);
-    // Finish queue mutations before callbacks can publish again or replace subscribers.
     const subscribers = [...this.subscribers];
     const events: FanoutEvent[] = [];
     for (const [subscriberId, subscriber] of subscribers) {
