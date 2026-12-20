@@ -1,11 +1,73 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
+import { ByteChunks } from "../src/byte-queue.js";
 import { BatchPublisher, BoundedReplayBuffer, TerminalFanout } from "../src/stream.js";
 import {
   collectTerminalOutput,
   terminalBytes as bytes,
   terminalText as text,
 } from "../src/testing.js";
+
+describe("ByteChunks", () => {
+  it.each([5, 6])("releases entries before compacting a queue of %i chunks", (length) => {
+    const queue = new ByteChunks();
+    const chunks = Array.from({ length }, (_, index) => Uint8Array.of(index));
+    for (const chunk of chunks) {
+      queue.push(chunk);
+    }
+
+    const storage = (): unknown => Reflect.get(queue, "chunks");
+    const original = storage();
+    const half = Math.ceil(length / 2);
+    for (let consumed = 1; consumed <= half; consumed++) {
+      expect(queue.shift()).toBe(chunks[consumed - 1]);
+      expect(original).toEqual(
+        chunks.map((chunk, index) => (index < consumed ? undefined : chunk)),
+      );
+      if (consumed < half) {
+        expect(storage()).toBe(original);
+      }
+    }
+    expect(storage()).not.toBe(original);
+    expect(storage()).toEqual(chunks.slice(half));
+    expect(queue.byteLength).toBe(length - half);
+  });
+
+  it.each([9, 8, 7])("retains the bounded backing store after trimming to %i bytes", (limit) => {
+    const queue = new ByteChunks();
+    const input = Uint8Array.from({ length: 16 }, (_, index) => index);
+    queue.push(input);
+    for (const size of [15, 9, 8, 7]) {
+      queue.trimReplay(size);
+      if (size === limit) {
+        break;
+      }
+    }
+
+    const output = queue.shift();
+    const backingSize = limit > 8 ? 16 : 8;
+    expect(output).toEqual(input.subarray(16 - limit));
+    expect(output?.buffer === input.buffer).toBe(limit > 8);
+    expect(output?.buffer.byteLength).toBe(backingSize);
+    expect(output?.byteOffset).toBe(backingSize - limit);
+  });
+
+  it("copies the retained suffix after dropping a whole chunk", () => {
+    const queue = new ByteChunks();
+    const middle = Uint8Array.from({ length: 16 }, (_, index) => index);
+    const last = Uint8Array.of(42);
+    queue.push(Uint8Array.of(0));
+    queue.push(middle);
+    queue.push(last);
+
+    queue.trimReplay(9);
+
+    const retained = queue.shift();
+    expect(retained).toEqual(middle.subarray(8));
+    expect(retained?.buffer.byteLength).toBe(8);
+    expect(queue.shift()).toEqual(last);
+  });
+});
 
 describe("BoundedReplayBuffer", () => {
   it("keeps its validated capacity for the lifetime of the buffer", () => {
