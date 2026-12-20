@@ -91,9 +91,7 @@ export function streamAttachment(onEnd?: () => void) {
           } else {
             await returned;
           }
-        } catch {
-          // Incomplete streams have already failed or been aborted; preserve that outcome.
-        }
+        } catch {}
       }
       disposeAttachmentListeners(aborted, completed);
     }

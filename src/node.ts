@@ -539,14 +539,12 @@ export async function attachLocalStdio(
     }
     isInterrupted();
   } finally {
-    // Queued input must not outlive the attachment, even when an active write is still pending.
     acceptingInput = false;
     const cleanup = new StdioCleanup();
     cleanup.run(() => stdin.off("data", writeInput));
     cleanup.run(() => stdin.off("error", rejectFailure));
     cleanup.run(() => stdout.off("resize", handleResize));
     if (pendingOutput) {
-      // A write callback can fail before the stream emits its error or close event.
       retainingOutputError = true;
       let outputClosedBeforeSettlement = false;
       cleanup.run(() => {
