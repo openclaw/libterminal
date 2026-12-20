@@ -1,7 +1,5 @@
 import { byteCount, copyByteSuffix } from "./bytes.js";
 
-// Entries before head are released immediately. Move the live suffix only
-// when at least as many entries have been consumed as remain.
 export class ByteChunks {
   private chunks: (Uint8Array | undefined)[] = [];
   private head = 0;
@@ -37,8 +35,6 @@ export class ByteChunks {
         this.shift();
         continue;
       }
-      // Only the oldest owned chunk can have a discarded prefix. Copy the
-      // suffix once half its backing store is unused, not on every small write.
       const tail = first.subarray(excess);
       this.chunks[this.head] = tail.byteOffset >= tail.byteLength ? tail.slice() : tail;
       this.byteLength -= excess;
