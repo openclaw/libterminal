@@ -876,7 +876,9 @@ describe("Worker message helpers", () => {
 
   it("strictly parses bounded acknowledgement messages", () => {
     expect(decodeOutputAcknowledgement('{"type":"ack","bytes":42}')).toBe(42);
-    expect(decodeOutputAcknowledgement('{"type":"ack","bytes":0}')).toBeNull();
+    for (const bytes of [0, -1, 1.5, 1_048_577, "42", true, null]) {
+      expect(decodeOutputAcknowledgement(JSON.stringify({ type: "ack", bytes }))).toBeNull();
+    }
     expect(decodeOutputAcknowledgement("not json")).toBeNull();
   });
 });

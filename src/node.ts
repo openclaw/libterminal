@@ -2,10 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { abortedResult, ignoreCleanupFailure } from "./abort.js";
+import { abortedResult, ignoreCleanupFailure, throwIfAborted } from "./abort.js";
 import { AbortWaiter } from "./attachment.js";
 import { AsyncByteQueue } from "./byte-queue.js";
 import { createStreamingTextDecoder } from "./bytes.js";
+import { FirstFailure } from "./first-failure.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
   assertTerminalSize,
@@ -285,24 +286,6 @@ type AttachedInput = {
 const attachedInputs = new WeakMap<NodeJS.ReadStream, AttachedInput>();
 const capturingInput = new WeakSet<NodeJS.ReadStream>();
 
-class StdioCleanup {
-  private failure?: { error: unknown };
-
-  run(action: () => void): void {
-    try {
-      action();
-    } catch (error) {
-      this.failure ??= { error };
-    }
-  }
-
-  finish(): void {
-    if (this.failure) {
-      throw this.failure.error;
-    }
-  }
-}
-
 function retainInput(stdin: NodeJS.ReadStream): AttachedInput {
   const current = attachedInputs.get(stdin);
   if (current) {
@@ -333,7 +316,7 @@ function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
     if (!input.setupStarted) {
       return;
     }
-    const cleanup = new StdioCleanup();
+    const cleanup = new FirstFailure();
     cleanup.run(() => {
       if (input.rawModeSet || (stdin.isTTY && stdin.isRaw !== input.previousRaw)) {
         stdin.setRawMode(input.previousRaw);
@@ -361,7 +344,7 @@ function releaseInput(stdin: NodeJS.ReadStream, input: AttachedInput): void {
         }
       });
     }
-    cleanup.finish();
+    cleanup.rethrow();
   } finally {
     if (input.attachments === 0) {
       attachedInputs.delete(stdin);
@@ -482,11 +465,11 @@ export async function attachLocalStdio(
     }
   };
   function releasePendingOutputError(): void {
-    const cleanup = new StdioCleanup();
+    const cleanup = new FirstFailure();
     cleanup.run(() => stdout.off("error", handleStdoutError));
     cleanup.run(() => stdout.off("close", releasePendingOutputError));
     try {
-      cleanup.finish();
+      cleanup.rethrow();
     } catch (error) {
       rejectFailure(error);
     }
@@ -540,7 +523,7 @@ export async function attachLocalStdio(
     isInterrupted();
   } finally {
     acceptingInput = false;
-    const cleanup = new StdioCleanup();
+    const cleanup = new FirstFailure();
     cleanup.run(() => stdin.off("data", writeInput));
     cleanup.run(() => stdin.off("error", rejectFailure));
     cleanup.run(() => stdout.off("resize", handleResize));
@@ -577,7 +560,7 @@ export async function attachLocalStdio(
       if (retained) {
         cleanup.run(() => releaseInput(stdin, retained));
       }
-      cleanup.finish();
+      cleanup.rethrow();
     }
   }
 }
@@ -672,10 +655,4 @@ async function findBrowserExternalAsset(distPath: string): Promise<string> {
     );
   }
   return path.join(distPath, matches[0]);
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw signal.reason;
-  }
 }

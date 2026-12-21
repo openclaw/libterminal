@@ -19,7 +19,7 @@ pnpm add ghostty-web@0.4.0
 Stream and protocol consumers do not need a renderer. The self-contained
 `/worker-assets` export retains its embedded assets and also needs no peer.
 
-Install the optional PTY driver when using `spawnLocalPty()`:
+Install the optional PTY driver for `spawnLocalPty()` unless you supply a driver.
 
 ```sh
 pnpm add node-pty
@@ -50,8 +50,9 @@ import { BoundedReplayBuffer } from "@openclaw/libterminal/stream";
 
 ## Streaming
 
-Replay buffers, fanout subscriptions, and batch publishers copy incoming bytes.
-Queues are bounded. See [streaming and byte ownership](docs/usage.md#streaming).
+Replay buffers and subscriber queues have byte limits. A batch publisher copies
+writes and serializes delivery. Its byte threshold triggers a flush but does not
+limit the backlog at a slow sink. See [streaming and byte ownership](docs/usage.md#streaming).
 
 ## Browser
 

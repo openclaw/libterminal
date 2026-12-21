@@ -1,11 +1,10 @@
-import { copyViewBytes, getArrayBufferReader, isArrayBuffer } from "./bytes.js";
+import { copyMessageBytes, getArrayBufferReader } from "./bytes.js";
 import {
   TerminalMessageType,
   encodeTerminalFrame,
   tryDecodeTerminalFrame,
   type TerminalFrame,
   type TerminalFrameLimits,
-  type TerminalMessageType as TerminalFrameMessageType,
 } from "./protocol.js";
 import { SocketListeners } from "./socket-listeners.js";
 import { safeClose } from "./websocket-close.js";
@@ -158,11 +157,7 @@ export class TerminalHubClient {
     }
   }
 
-  send(params: {
-    type: TerminalFrameMessageType;
-    sessionId?: string;
-    payload?: Uint8Array;
-  }): boolean {
+  send(params: { type: TerminalMessageType; sessionId?: string; payload?: Uint8Array }): boolean {
     const socket = this.socket;
     if (!socket || socket.readyState !== WEB_SOCKET_OPEN) {
       return false;
@@ -312,11 +307,9 @@ function defaultTerminalHubSocketFactory(url: string): TerminalHubWebSocket {
 }
 
 async function terminalFrameBytes(data: unknown): Promise<Uint8Array> {
-  if (isArrayBuffer(data)) {
-    return new Uint8Array(new Uint8Array(data));
-  }
-  if (ArrayBuffer.isView(data)) {
-    return copyViewBytes(data);
+  const bytes = copyMessageBytes(data);
+  if (bytes) {
+    return bytes;
   }
   const read = getArrayBufferReader(data);
   if (read) {

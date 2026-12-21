@@ -6,6 +6,7 @@ import {
   TerminalHubClient,
   attachTerminalStream,
   createGhosttyTerminal,
+  type GhosttyRuntime,
   type TerminalHubWebSocket,
 } from "../src/browser.js";
 import { TerminalMessageType, decodeTerminalFrame, encodeTerminalFrame } from "../src/protocol.js";
@@ -20,7 +21,7 @@ describe("createGhosttyTerminal", () => {
     const controller = await createGhosttyTerminal({
       parent: {} as HTMLElement,
       autoFit: false,
-      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      runtime: testRuntime(Terminal),
       get size() {
         return ++reads === 1 ? { columns: 100, rows: 25 } : undefined;
       },
@@ -38,7 +39,7 @@ describe("createGhosttyTerminal", () => {
     const controller = await createGhosttyTerminal({
       parent: {} as HTMLElement,
       autoFit: false,
-      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      runtime: testRuntime(Terminal),
     });
     expect(() =>
       controller.resize({
@@ -66,7 +67,7 @@ describe("createGhosttyTerminal", () => {
     }
     const options = {
       parent: {} as HTMLElement,
-      runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+      runtime: testRuntime(Terminal),
       signal,
     };
     const controller = await createGhosttyTerminal(options);
@@ -109,7 +110,7 @@ describe("createGhosttyTerminal", () => {
         parent: {} as HTMLElement,
         autoFit: false,
         fitAddonOwner: owner,
-        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        runtime: testRuntime(Terminal, FitAddon),
       });
       controller.dispose();
       controller.dispose();
@@ -145,7 +146,7 @@ describe("createGhosttyTerminal", () => {
       const controller = await createGhosttyTerminal({
         parent: {} as HTMLElement,
         fitAddonOwner: owner,
-        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        runtime: testRuntime(Terminal, FitAddon),
       });
       controller.dispose();
       controller.dispose();
@@ -169,7 +170,7 @@ describe("createGhosttyTerminal", () => {
       createGhosttyTerminal({
         parent: {} as HTMLElement,
         fitAddonOwner: "terminal",
-        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        runtime: testRuntime(Terminal, FitAddon),
       }),
     ).rejects.toMatchObject({ cause: failure });
     expect(released).toHaveBeenCalledOnce();
@@ -236,7 +237,7 @@ describe("createGhosttyTerminal", () => {
     }
     const created = createGhosttyTerminal({
       parent: {} as HTMLElement,
-      runtime: { ghostty: {}, Terminal, FitAddon } as never,
+      runtime: testRuntime(Terminal, FitAddon),
     });
     await expect(created).rejects.toMatchObject({ cause: failure });
     expect(released).toEqual(["addon", "terminal"]);
@@ -280,7 +281,7 @@ describe("createGhosttyTerminal", () => {
       }
       const created = createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        runtime: testRuntime(Terminal, FitAddon),
       });
       if (when === "startup") {
         await expect(created).rejects.toMatchObject({ cause: startup });
@@ -314,7 +315,7 @@ describe("createGhosttyTerminal", () => {
     await expect(
       createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        runtime: testRuntime(Terminal, FitAddon),
         size: phase === "resize" ? { columns: 40, rows: 10 } : undefined,
         signal: abort.signal,
         onStatus: ({ state }) => {
@@ -357,7 +358,7 @@ describe("createGhosttyTerminal", () => {
       const onResize = vi.fn();
       await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        runtime: testRuntime(Terminal),
         signal: abort.signal,
         onData,
         onResize,
@@ -389,7 +390,7 @@ describe("createGhosttyTerminal", () => {
       }
       await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        runtime: testRuntime(Terminal),
         readOnly: false,
         autoFit: false,
         signal: abort.signal,
@@ -550,7 +551,7 @@ describe("createGhosttyTerminal", () => {
     await expect(
       createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        runtime: testRuntime(Terminal),
         signal: abort.signal,
         onStatus: ({ state }) => {
           if (state === "ready") {
@@ -567,11 +568,7 @@ describe("createGhosttyTerminal", () => {
     async (phase) => {
       const terminal = await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: {
-          ghostty: {},
-          Terminal: TestGhosttyTerminal,
-          FitAddon: TestGhosttyFitAddon,
-        } as never,
+        runtime: testRuntime(),
       });
       const caller = new AbortController().signal;
       const target: EventTarget = caller;
@@ -611,7 +608,7 @@ describe("createGhosttyTerminal", () => {
       }
       const terminal = await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {}, Terminal, FitAddon: TestGhosttyFitAddon } as never,
+        runtime: testRuntime(Terminal),
       });
       const caller = new AbortController();
       if (source === "caller") {
@@ -642,11 +639,7 @@ describe("createGhosttyTerminal", () => {
   it("reads the winning attachment abort reason once during the registration recheck", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,
-      runtime: {
-        ghostty: {},
-        Terminal: TestGhosttyTerminal,
-        FitAddon: TestGhosttyFitAddon,
-      } as never,
+      runtime: testRuntime(),
     });
     const caller = new AbortController();
     let checks = 0;
@@ -684,11 +677,7 @@ describe("createGhosttyTerminal", () => {
     async (outcome) => {
       const terminal = await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: {
-          ghostty: {},
-          Terminal: TestGhosttyTerminal,
-          FitAddon: TestGhosttyFitAddon,
-        } as never,
+        runtime: testRuntime(),
       });
       const caller = new AbortController();
       const signal = caller.signal;
@@ -730,11 +719,7 @@ describe("createGhosttyTerminal", () => {
       const caller = new AbortController();
       const terminal = await createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: {
-          ghostty: {},
-          Terminal: TestGhosttyTerminal,
-          FitAddon: TestGhosttyFitAddon,
-        } as never,
+        runtime: testRuntime(),
         onStatus: ({ state }) => {
           if (state === "ended" && phase === "ended status") {
             caller.abort();
@@ -764,11 +749,7 @@ describe("createGhosttyTerminal", () => {
   it("attempts both attachment listener removals and keeps the first error", async () => {
     const terminal = await createGhosttyTerminal({
       parent: {} as HTMLElement,
-      runtime: {
-        ghostty: {},
-        Terminal: TestGhosttyTerminal,
-        FitAddon: TestGhosttyFitAddon,
-      } as never,
+      runtime: testRuntime(),
     });
     const caller = new AbortController().signal;
     const adds = vi.spyOn(AbortSignal.prototype, "addEventListener");
@@ -802,11 +783,7 @@ describe("createGhosttyTerminal", () => {
     const controller = await createGhosttyTerminal({
       parent: {} as HTMLElement,
       signal,
-      runtime: {
-        ghostty: {},
-        Terminal: TestGhosttyTerminal,
-        FitAddon: TestGhosttyFitAddon,
-      } as never,
+      runtime: testRuntime(),
     });
 
     expect(listeners.size).toBe(1);
@@ -1112,11 +1089,7 @@ describe("attachTerminalStream", () => {
   it("writes terminal byte chunks in order", async () => {
     const writes: string[] = [];
     await attachTerminalStream(
-      {
-        write: (chunk: string | Uint8Array) => {
-          writes.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-        },
-      },
+      { write: (chunk) => writes.push(new TextDecoder().decode(chunk)) },
       chunks("one", "two"),
     );
     expect(writes).toEqual(["one", "two"]);
@@ -1616,12 +1589,12 @@ describe("TerminalHubClient", () => {
       });
       client.connect();
       socket.open();
-      const buffer = new Uint8Array(
+      const buffer = ownedArrayBuffer(
         encodeTerminalFrame({
           type: TerminalMessageType.Output,
           payload: new TextEncoder().encode("safe"),
         }),
-      ).buffer;
+      );
       const source = kind === "Buffer" ? Buffer.from(buffer) : new Uint8Array(buffer);
       const blobLike = {
         get arrayBuffer() {
@@ -2212,10 +2185,15 @@ class TestGhosttyFitAddon {
   dispose(): void {}
 }
 
+function testRuntime(
+  Terminal = TestGhosttyTerminal,
+  FitAddon = TestGhosttyFitAddon,
+): GhosttyRuntime {
+  return { ghostty: {}, Terminal, FitAddon } as unknown as GhosttyRuntime;
+}
+
 function ownedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copied = new Uint8Array(bytes.byteLength);
-  copied.set(bytes);
-  return copied.buffer;
+  return new Uint8Array(bytes).buffer;
 }
 
 function noop(): void {}

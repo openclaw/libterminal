@@ -1,6 +1,7 @@
 import { streamAttachment } from "./attachment.js";
 import { AsyncByteQueue, ByteChunks } from "./byte-queue.js";
 import { byteCount, concatenateBytes, copyByteSuffix, fixedByteView } from "./bytes.js";
+import { FirstFailure } from "./first-failure.js";
 import { LibterminalError } from "./index.js";
 
 export type TerminalStreamTarget = {
@@ -196,21 +197,14 @@ export class TerminalFanout {
   }
 
   private notify(events: FanoutEvent[]): void {
-    let failed = false;
-    let failure: unknown;
+    if (!events.length) {
+      return;
+    }
+    const callbacks = new FirstFailure();
     for (const event of events) {
-      try {
-        this.onEvent?.(event);
-      } catch (error) {
-        if (!failed) {
-          failed = true;
-          failure = error;
-        }
-      }
+      callbacks.run(() => this.onEvent?.(event));
     }
-    if (failed) {
-      throw failure;
-    }
+    callbacks.rethrow();
   }
 }
 

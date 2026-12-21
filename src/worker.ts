@@ -1,9 +1,11 @@
 import {
   arrayBufferByteLength,
+  copyMessageBytes,
   copyViewBytes,
   getArrayBufferReader,
   isArrayBuffer,
 } from "./bytes.js";
+import { FirstFailure } from "./first-failure.js";
 import { LibterminalError } from "./index.js";
 import { SocketListeners } from "./socket-listeners.js";
 import { cleanReason, safeClose } from "./websocket-close.js";
@@ -72,7 +74,7 @@ export function bridgeWebSockets(
   let leftCanSend = true;
   let outstandingRightBytes = 0;
   let stopped = false;
-  let resolveCompleted = noop;
+  let resolveCompleted!: () => void;
   const completed = new Promise<void>((resolve) => {
     resolveCompleted = resolve;
   });
@@ -196,7 +198,8 @@ export function bridgeWebSockets(
         return;
       }
       try {
-        const captured = captureWebSocketMessageData(event.data);
+        const data = event.data;
+        const captured = copyMessageBytes(data)?.buffer ?? data;
         if (!stopped) {
           enqueue(captured);
         }
@@ -256,53 +259,31 @@ export function bridgeWebSockets(
       .catch(fail);
   });
 
-  function onLeftClose(event: WebSocketCloseEventLike): void {
-    if (stopped) {
-      return;
-    }
-    stop(() => closePeer(event, right, sanitizeReason));
-  }
-
-  function onRightClose(event: WebSocketCloseEventLike): void {
-    if (stopped) {
-      return;
-    }
-    stop(() => closePeer(event, left, sanitizeReason));
-  }
-
-  function onLeftError(): void {
-    if (stopped) {
-      return;
-    }
-    fail(new LibterminalError("transport_closed", "left WebSocket failed"));
-  }
-
-  function onRightError(): void {
-    if (stopped) {
-      return;
-    }
-    fail(new LibterminalError("transport_closed", "right WebSocket failed"));
-  }
-
   try {
     listeners.add(left, "message", onLeftMessage);
     listeners.add(right, "message", onRightMessage);
-    listeners.add(left, "close", onLeftClose);
-    listeners.add(right, "close", onRightClose);
-    listeners.add(left, "error", onLeftError);
-    listeners.add(right, "error", onRightError);
+    listeners.add(left, "close", (event: WebSocketCloseEventLike) =>
+      stop(() => closePeer(event, right, sanitizeReason)),
+    );
+    listeners.add(right, "close", (event: WebSocketCloseEventLike) =>
+      stop(() => closePeer(event, left, sanitizeReason)),
+    );
+    listeners.add(left, "error", () =>
+      fail(new LibterminalError("transport_closed", "left WebSocket failed")),
+    );
+    listeners.add(right, "error", () =>
+      fail(new LibterminalError("transport_closed", "right WebSocket failed")),
+    );
 
     if (left.readyState >= WEB_SOCKET_CLOSED || right.readyState >= WEB_SOCKET_CLOSED) {
       const peers: WebSocketLike[] = [];
-      const failures: unknown[] = [];
+      const failures = new FirstFailure();
       for (const socket of [left, right]) {
-        try {
+        failures.run(() => {
           if (!(socket.readyState >= WEB_SOCKET_CLOSED)) {
             peers.push(socket);
           }
-        } catch (error) {
-          failures.push(error);
-        }
+        });
       }
       const closeOpenPeers = () =>
         closeSockets(peers, 1000, () => sanitizeReason("peer closed"), failures);
@@ -356,10 +337,11 @@ export function decodeOutputAcknowledgement(value: WebSocketPayload): number | n
     }
     const bytes = parsed.bytes;
     return parsed.type === "ack" &&
+      typeof bytes === "number" &&
       Number.isInteger(bytes) &&
-      Number(bytes) > 0 &&
-      Number(bytes) <= MAX_OUTPUT_ACKNOWLEDGEMENT_BYTES
-      ? Number(bytes)
+      bytes > 0 &&
+      bytes <= MAX_OUTPUT_ACKNOWLEDGEMENT_BYTES
+      ? bytes
       : null;
   } catch {
     return null;
@@ -398,16 +380,6 @@ export async function normalizeWebSocketMessageData(data: unknown): Promise<WebS
   return String(data);
 }
 
-function captureWebSocketMessageData(data: unknown): unknown {
-  if (isArrayBuffer(data)) {
-    return new Uint8Array(new Uint8Array(data)).buffer;
-  }
-  if (ArrayBuffer.isView(data)) {
-    return copyViewBytes(data).buffer;
-  }
-  return data;
-}
-
 function pairIsOpen(left: WebSocketLike, right: WebSocketLike): boolean {
   return left.readyState === WEB_SOCKET_OPEN && right.readyState === WEB_SOCKET_OPEN;
 }
@@ -426,20 +398,16 @@ function closeSockets(
   sockets: WebSocketLike[],
   code: number,
   reason: () => string,
-  failures: unknown[] = [],
+  failures = new FirstFailure(),
 ): void {
   for (const socket of sockets) {
-    try {
+    failures.run(() => {
       if (canClose(socket)) {
         safeClose(socket, code, reason());
       }
-    } catch (error) {
-      failures.push(error);
-    }
+    });
   }
-  if (failures.length > 0) {
-    throw failures[0];
-  }
+  failures.rethrow();
 }
 
 function canClose(socket: WebSocketLike): boolean {
@@ -449,5 +417,3 @@ function canClose(socket: WebSocketLike): boolean {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
-
-function noop(): void {}

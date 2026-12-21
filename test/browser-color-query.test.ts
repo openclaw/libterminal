@@ -4,13 +4,18 @@ import { createTerminalDefaultColorQueryResponder } from "../src/browser.js";
 const DARK_COLORS = { foreground: "#d7dae0", background: "#0e1015", cursor: "#ff5c5c" };
 const LIGHT_COLORS = { foreground: "#1b1e26", background: "#f7f8fa", cursor: "#1b1e26" };
 
+function darkResponder() {
+  const reply = vi.fn();
+  const responder = createTerminalDefaultColorQueryResponder({
+    getColors: () => DARK_COLORS,
+    reply,
+  });
+  return { reply, responder };
+}
+
 describe("terminal default-color query responder", () => {
   it("answers OSC 10 and 11 queries with Ghostty-compatible RGB values", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("prefix\u001b]10;?\u001b\\\u001b]11;?\u0007suffix");
 
@@ -21,11 +26,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("answers successive slots and preserves the request terminator", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("\u001b]10;?;?;?\u0007");
 
@@ -36,14 +37,19 @@ describe("terminal default-color query responder", () => {
     ]);
   });
 
+  it("stops at the cursor slot when a query starts at the background", () => {
+    const { reply, responder } = darkResponder();
+    responder.observe("\u001b]11;?;?;?\u0007");
+    expect(reply.mock.calls).toEqual([
+      ["\u001b]11;rgb:0e0e/1010/1515\u0007"],
+      ["\u001b]12;rgb:ffff/5c5c/5c5c\u0007"],
+    ]);
+  });
+
   it("recognizes each query across every stream split", () => {
     for (const query of ["\u001b]10;?\u0007", "\u001b]11;?\u001b\\"]) {
       for (let split = 1; split < query.length; split += 1) {
-        const reply = vi.fn();
-        const responder = createTerminalDefaultColorQueryResponder({
-          getColors: () => DARK_COLORS,
-          reply,
-        });
+        const { reply, responder } = darkResponder();
 
         responder.observe(query.slice(0, split));
         expect(reply).not.toHaveBeenCalled();
@@ -73,11 +79,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("advances past setters while replying to later query slots", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("\u001b]10;#ffffff;?\u001b\\");
 
@@ -85,11 +87,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("advances past empty fields while replying to later query slots", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("\u001b]10;;?\u0007");
 
@@ -140,11 +138,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("restarts at a new OSC after an unterminated query", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("\u001b]11;junk\u001b]10;?\u0007");
 
@@ -153,11 +147,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("recovers from canceled color queries", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe("\u001b]11;junk\u0018\u001b]10;?\u0007");
 
@@ -178,11 +168,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("suppresses replay replies while retaining a trailing query prefix", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.primeFromReplay("\u001b]10;?\u001b\\history\u001b]11;");
     expect(reply).not.toHaveBeenCalled();
@@ -193,11 +179,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it.each(["\u0007", "\u001b\\"])("preserves query slots across long streamed fields", (end) => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
     responder.observe("\u001b]10;?;" + "x".repeat(2048));
     responder.observe(";?" + end.slice(0, 1));
     responder.observe(end.slice(1));
@@ -208,11 +190,7 @@ describe("terminal default-color query responder", () => {
   });
 
   it("recovers after an oversized unterminated color sequence", () => {
-    const reply = vi.fn();
-    const responder = createTerminalDefaultColorQueryResponder({
-      getColors: () => DARK_COLORS,
-      reply,
-    });
+    const { reply, responder } = darkResponder();
 
     responder.observe(`\u001b]10;${"x".repeat(1025)}`);
     responder.observe("\u001b]11;?\u0007");

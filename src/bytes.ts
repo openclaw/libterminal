@@ -158,6 +158,13 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
   return arrayBufferByteLength(value) !== undefined;
 }
 
+export function copyMessageBytes(data: unknown): Uint8Array<ArrayBuffer> | undefined {
+  if (isArrayBuffer(data)) {
+    return new Uint8Array(new Uint8Array(data));
+  }
+  return ArrayBuffer.isView(data) ? copyViewBytes(data) : undefined;
+}
+
 export function getArrayBufferReader(value: unknown): (() => Promise<ArrayBuffer>) | undefined {
   if (value === null || typeof value !== "object" || !("arrayBuffer" in value)) {
     return undefined;

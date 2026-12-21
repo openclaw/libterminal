@@ -87,13 +87,16 @@ Set `fitAddonOwner` when an injected terminal needs the original fit addon in
 successful load, or `"controller"` when it borrows the addon. Both pass through
 the original disposal method. If loading throws, the controller attempts cleanup.
 
+A startup signal cancels the pending runtime load for that caller. A custom
+signal must deliver its abort event to listeners.
 Aborting an attached stream stops buffered output as well as future reads.
 Cancellation also stops waiting for source cleanup. Cleanup failures never replace
 an existing read or terminal-write failure, and abort-only cleanup errors are ignored.
 
 `ghostty-web` 0.4.0 does not emit responses for OSC 10-12 default-color
 queries. Applications that write PTY output into the browser terminal can use
-the replay-safe compatibility responder until that support lands upstream:
+the replay-safe compatibility responder until that support lands upstream.
+Return colors in `#rrggbb` format. The responder skips invalid colors.
 
 ```ts
 import { createTerminalDefaultColorQueryResponder } from "@openclaw/libterminal/browser";

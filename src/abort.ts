@@ -7,3 +7,9 @@ export async function ignoreCleanupFailure(returned: Promise<unknown> | undefine
     // The caller has already failed or completed cancellation.
   }
 }
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw signal.reason;
+  }
+}
