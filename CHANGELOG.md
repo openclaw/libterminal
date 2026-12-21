@@ -169,6 +169,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Changed
 
+- Refresh CI, release and benchmark tooling with Node.js 22.24.0 and 24.24.0, pnpm 11.29.1 and TypeScript 7.1. Isolate the packed consumer check from enclosing TypeScript configurations.
+
 - Run the Linux Node.js 26 CI checks on 26.15.1 to include the fix for CVE-2026-143945.
 
 - Refresh Oxfmt, Oxlint, tsdown, Vite, WebSocket test tooling, and the paired CodeQL actions while preserving runtime floors, optional peers, and the two-day cooldown. (#183, #184, thanks @dependabot[bot])
