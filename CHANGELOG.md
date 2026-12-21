@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Drop queued hub frames when looking up the handler closes or replaces the connection. Skip reconnect timers cancelled while reading the retry policy.
+
 - Reduce copying when small writes displace old terminal output or a subscriber drains a long queue.
 
 - Read an injected Ghostty module once so the browser loader initializes the module selected by the caller.
