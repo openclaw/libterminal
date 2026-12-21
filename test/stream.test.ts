@@ -167,6 +167,13 @@ describe("BoundedReplayBuffer", () => {
       replay.append(new Uint8Array([index % 256]));
     }
 
+    expect(replay.byteLength).toBe(limit);
+    const fragments = replay.snapshot();
+    expect(fragments).toHaveLength(limit);
+    expect(
+      fragments.findIndex((chunk, index) => chunk.byteLength !== 1 || chunk[0] !== index % 256),
+    ).toBe(-1);
+
     replay.append(new Uint8Array(limit).fill(42));
     expect(replay.byteLength).toBe(limit);
     expect(replay.snapshot()).toHaveLength(1);
