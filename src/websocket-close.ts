@@ -1,4 +1,4 @@
-export type CloseableWebSocket = {
+type CloseableWebSocket = {
   close(code?: number, reason?: string): void;
 };
 

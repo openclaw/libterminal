@@ -26,7 +26,6 @@ remains an optional dependency supplied by consuming applications.
 ```bash
 pnpm install
 pnpm check
-pnpm run check:release
 ```
 
 Use the smallest relevant command while iterating:
@@ -35,6 +34,14 @@ Use the smallest relevant command while iterating:
 pnpm build
 pnpm test
 pnpm test:coverage
+```
+
+For the full release check, install the matching Chromium build first.
+On Linux, add `--with-deps` to install system libraries if needed.
+
+```bash
+pnpm exec playwright install chromium
+pnpm run check:release
 ```
 
 `pnpm test:browser` exercises the built browser package with both Node-served

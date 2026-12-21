@@ -1,13 +1,9 @@
 # Ghostty runtime upgrade validation
 
 [Issue #41](https://github.com/openclaw/libterminal/issues/41) tracks adopting
-Ghostty v1.4 through a maintained, published browser/WASM wrapper. The runtime
-remains pinned to `ghostty-web@0.4.0` until a stable Ghostty v1.4 tag and a stable
-compatible wrapper are both published. Do not fork or patch the C/WASM ABI here.
-
-The current dependency pin and upgrade gates are separate. Check the upstream
-release and wrapper status when evaluating an upgrade. This guide describes
-validation groundwork, not a runtime upgrade or a performance improvement claim.
+[Ghostty v1.4](https://github.com/ghostty-org/ghostty/tree/v1.4.0) through
+a maintained, published browser/WASM wrapper. Keep `ghostty-web@0.4.0` until a
+stable compatible wrapper is available. Do not fork or patch the C/WASM ABI here.
 
 ## Run the baseline
 
@@ -65,7 +61,7 @@ cross-run performance comparisons.
 
 ## Completing the upgrade
 
-Once both publication gates are met, pin the qualifying stable wrapper, verify
+When a compatible wrapper ships, pin the stable version, verify
 its provenance and reproducible build, and check the public runtime lifecycle
 and browser/Node/Worker asset contracts. Regenerate assets with
 `pnpm generate:worker-assets` and run `pnpm check` and `pnpm check:release`.

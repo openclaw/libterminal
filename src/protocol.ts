@@ -64,6 +64,8 @@ export type TerminalSubscribe = {
   rows: number;
 };
 
+const sessionIdOffset = 8;
+const fixedHeaderBytes = sessionIdOffset + 4;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 // Session IDs are opaque values: a leading U+FEFF is data, not a byte-order marker.
@@ -100,7 +102,7 @@ export function encodeTerminalFrame(
     throw invalidFrame(`terminal frame message type ${String(type)} is unsupported`);
   }
 
-  const headerLength = 2 + 1 + 1 + 4 + sessionIdBytes.length + 4;
+  const headerLength = fixedHeaderBytes + sessionIdBytes.length;
   const payloadLength = byteCount(payload);
   const frameLength = headerLength + payloadLength;
   if (frameLength > maxFrameBytes) {
@@ -109,27 +111,14 @@ export function encodeTerminalFrame(
 
   assertUint32(payloadLength, "terminal frame payload length");
   const frame = new Uint8Array(frameLength);
-  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  let offset = 0;
-  view.setUint16(offset, TERMINAL_WS_MAGIC, true);
-  offset += 2;
-  view.setUint8(offset, TERMINAL_WS_VERSION);
-  offset += 1;
-  view.setUint8(offset, type);
-  offset += 1;
-  view.setUint32(offset, sessionIdBytes.length, true);
-  offset += 4;
-  frame.set(sessionIdBytes, offset);
-  offset += sessionIdBytes.length;
-  view.setUint32(offset, payloadLength, true);
-  offset += 4;
-  if (payloadLength === 0) {
-    // An out-of-bounds or detached view also reports zero. Validate its internal slots.
-    Uint8Array.prototype.values.call(payload);
-    return frame;
-  }
-  // A length-tracking view can grow on another thread between framing and copying.
-  frame.set(fixedByteView(payload, payloadLength), offset);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, TERMINAL_WS_MAGIC, true);
+  view.setUint8(2, TERMINAL_WS_VERSION);
+  view.setUint8(3, type);
+  view.setUint32(4, sessionIdBytes.length, true);
+  frame.set(sessionIdBytes, sessionIdOffset);
+  view.setUint32(sessionIdOffset + sessionIdBytes.length, payloadLength, true);
+  frame.set(fixedByteView(payload, payloadLength), headerLength);
   return frame;
 }
 
@@ -143,59 +132,53 @@ export function decodeTerminalFrame(
   if (length > maxFrameBytes) {
     throw invalidFrame(`terminal frame exceeds ${maxFrameBytes} bytes`);
   }
-  if (length < 12) {
+  if (length < fixedHeaderBytes) {
     throw invalidFrame("terminal frame is shorter than its fixed header");
   }
 
   const bytes = byteWindow(data, length);
   const view = new DataView(bytes.buffer, bytes.byteOffset, length);
-  let offset = 0;
-  if (view.getUint16(offset, true) !== TERMINAL_WS_MAGIC) {
+  if (view.getUint16(0, true) !== TERMINAL_WS_MAGIC) {
     throw invalidFrame("terminal frame has invalid magic");
   }
-  offset += 2;
-  const version = view.getUint8(offset);
+  const version = view.getUint8(2);
   if (version !== TERMINAL_WS_VERSION) {
     throw new LibterminalError(
       "unsupported_protocol",
       `terminal protocol version ${version} is unsupported`,
     );
   }
-  offset += 1;
-  const type = view.getUint8(offset);
+  const type = view.getUint8(3);
   if (!isTerminalMessageType(type)) {
     throw invalidFrame(`terminal frame message type ${type} is unsupported`);
   }
-  offset += 1;
-  const sessionIdLength = view.getUint32(offset, true);
-  offset += 4;
+  const sessionIdLength = view.getUint32(4, true);
   if (sessionIdLength > maxSessionIdBytes) {
     throw invalidFrame(`session id exceeds ${maxSessionIdBytes} bytes`);
   }
-  if (offset + sessionIdLength + 4 > length) {
+  const headerLength = fixedHeaderBytes + sessionIdLength;
+  if (headerLength > length) {
     throw invalidFrame("terminal frame session id length exceeds frame length");
   }
 
   let sessionId: string;
   try {
     sessionId = sessionIdDecoder.decode(
-      textDecoderInput(bytes.subarray(offset, offset + sessionIdLength)),
+      textDecoderInput(bytes.subarray(sessionIdOffset, sessionIdOffset + sessionIdLength)),
     );
   } catch (cause) {
     throw new LibterminalError("invalid_frame", "terminal frame session id is not UTF-8", {
       cause,
     });
   }
-  offset += sessionIdLength;
-  const payloadLength = view.getUint32(offset, true);
-  offset += 4;
-  if (offset + payloadLength !== length) {
+  const payloadLength = view.getUint32(sessionIdOffset + sessionIdLength, true);
+  if (headerLength + payloadLength !== length) {
     throw invalidFrame("terminal frame payload length does not match frame length");
   }
   return {
     type,
     sessionId,
-    payload: payloadView(data, bytes, offset, payloadLength),
+    payload: payloadView(data, bytes, headerLength, payloadLength),
   };
 }
 

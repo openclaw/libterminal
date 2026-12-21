@@ -1206,21 +1206,8 @@ describe("attachLocalStdio", () => {
   });
 
   it("rejects when stdin emits an error", async () => {
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: false,
-      readableFlowing: null,
-      pause: () => undefined,
-    }) as unknown as NodeJS.ReadStream;
-    const stdout = {
-      columns: 80,
-      rows: 24,
-      on: () => undefined,
-      off: () => undefined,
-      write: (_bytes: Uint8Array, callback: (error?: Error | null) => void) => {
-        callback();
-        return true;
-      },
-    } as unknown as NodeJS.WriteStream;
+    const stdin = idleInput();
+    const { stdout } = testStdio();
     const attached = attachLocalStdio(
       { output: neverOutput(), close: async () => undefined },
       { stdin, stdout },
@@ -1298,23 +1285,9 @@ describe("attachLocalStdio", () => {
   });
 
   it("closes the output iterator when stdout fails", async () => {
-    let returned = false;
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => {
-          returned = true;
-          return { done: true as const, value: undefined };
-        },
-      }),
-    };
-    const stdin = {
-      isTTY: false,
-      readableFlowing: null,
-      on: () => undefined,
-      off: () => undefined,
-      pause: () => undefined,
-    } as unknown as NodeJS.ReadStream;
+    const returned = vi.fn();
+    const output = repeatedOutput(returned);
+    const stdin = idleInput();
     const stdout = {
       columns: 80,
       rows: 24,
@@ -1330,27 +1303,13 @@ describe("attachLocalStdio", () => {
     await expect(
       attachLocalStdio({ output, close: async () => undefined }, { stdin, stdout }),
     ).rejects.toThrow("EPIPE");
-    expect(returned).toBe(true);
+    expect(returned).toHaveBeenCalledOnce();
   });
 
   it("rejects when stdout emits EPIPE instead of crashing the host", async () => {
-    let returned = false;
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => {
-          returned = true;
-          return { done: true as const, value: undefined };
-        },
-      }),
-    };
-    const stdin = {
-      isTTY: false,
-      readableFlowing: null,
-      on: () => undefined,
-      off: () => undefined,
-      pause: () => undefined,
-    } as unknown as NodeJS.ReadStream;
+    const returned = vi.fn();
+    const output = repeatedOutput(returned);
+    const stdin = idleInput();
     const error = Object.assign(new Error("EPIPE"), { code: "EPIPE" });
     const stdoutEmitter = new EventEmitter();
     const stdout = Object.assign(stdoutEmitter, {
@@ -1368,7 +1327,7 @@ describe("attachLocalStdio", () => {
     await expect(
       attachLocalStdio({ output, close: async () => undefined }, { stdin, stdout }),
     ).rejects.toBe(error);
-    expect(returned).toBe(true);
+    expect(returned).toHaveBeenCalledOnce();
   });
 
   it("keeps the stdout error listener while a failed attach still has a write pending", async () => {
@@ -1377,18 +1336,9 @@ describe("attachLocalStdio", () => {
     const writePending = new Promise<void>((resolve) => {
       markWritePending = resolve;
     });
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => ({ done: true as const, value: undefined }),
-      }),
-    };
+    const output = repeatedOutput();
     const stdinError = Object.assign(new Error("stdin eio"), { code: "EIO" });
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: false,
-      readableFlowing: null,
-      pause: () => undefined,
-    }) as unknown as NodeJS.ReadStream;
+    const stdin = idleInput();
     const epipe = Object.assign(new Error("EPIPE"), { code: "EPIPE" });
     const stdoutEmitter = new EventEmitter();
     const stdout = Object.assign(stdoutEmitter, {
@@ -1431,17 +1381,8 @@ describe("attachLocalStdio", () => {
     expect(stdout.destroyed).toBe(true);
     expect(stdout.closed).toBe(false);
 
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => ({ done: true as const, value: undefined }),
-      }),
-    };
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: false,
-      readableFlowing: null,
-      pause: () => undefined,
-    }) as unknown as NodeJS.ReadStream;
+    const output = repeatedOutput();
+    const stdin = idleInput();
 
     try {
       await expect(
@@ -1458,17 +1399,8 @@ describe("attachLocalStdio", () => {
   });
 
   it("drops stdout listeners when a pending write fails on an already-closed stream", async () => {
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => ({ done: true as const, value: undefined }),
-      }),
-    };
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: false,
-      readableFlowing: null,
-      pause: () => undefined,
-    }) as unknown as NodeJS.ReadStream;
+    const output = repeatedOutput();
+    const stdin = idleInput();
     const destroyed = Object.assign(new Error("write after destroy"), {
       code: "ERR_STREAM_DESTROYED",
     });
@@ -1492,13 +1424,7 @@ describe("attachLocalStdio", () => {
   });
 
   it("rejects when stdout emits an error while waiting for output", async () => {
-    const stdin = {
-      isTTY: false,
-      readableFlowing: null,
-      on: () => undefined,
-      off: () => undefined,
-      pause: () => undefined,
-    } as unknown as NodeJS.ReadStream;
+    const stdin = idleInput();
     const stdout = Object.assign(new EventEmitter(), {
       columns: 80,
       rows: 24,
@@ -1519,14 +1445,9 @@ describe("attachLocalStdio", () => {
   it("restores stdio when closing a failed output iterator also fails", async () => {
     const rawModes: boolean[] = [];
     const removed: string[] = [];
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => {
-          throw new Error("return failed");
-        },
-      }),
-    };
+    const output = repeatedOutput(() => {
+      throw new Error("return failed");
+    });
     const stdin = {
       isTTY: true,
       isRaw: false,
@@ -2136,6 +2057,26 @@ class FakePtyDriver implements PtyDriver {
   emitExit(exitCode: number, signal: number): void {
     this.exitListener({ exitCode, signal });
   }
+}
+
+function idleInput(): NodeJS.ReadStream {
+  return Object.assign(new EventEmitter(), {
+    isTTY: false,
+    readableFlowing: null,
+    pause: () => undefined,
+  }) as unknown as NodeJS.ReadStream;
+}
+
+function repeatedOutput(onReturn?: () => void): AsyncIterable<Uint8Array> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: async () => ({ done: false, value: Uint8Array.of(1) }),
+      return: async () => {
+        onReturn?.();
+        return { done: true, value: undefined };
+      },
+    }),
+  };
 }
 
 function neverOutput(): AsyncIterable<Uint8Array> {

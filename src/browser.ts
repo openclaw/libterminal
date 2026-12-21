@@ -6,13 +6,13 @@ import type {
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
-import { abortedResult } from "./abort.js";
+import { abortedResult, throwIfAborted } from "./abort.js";
 import { disposeAttachmentListeners, streamAttachment } from "./attachment.js";
-
-export { attachTerminalStream } from "./stream.js";
+import { FirstFailure } from "./first-failure.js";
 import { LibterminalError, type TerminalSize } from "./index.js";
 import { checkedTerminalSize } from "./size.js";
 
+export { attachTerminalStream } from "./stream.js";
 export {
   createTerminalDefaultColorQueryResponder,
   type TerminalDefaultColorQueryResponder,
@@ -46,14 +46,12 @@ export type GhosttyTerminalStatus =
 export type CreateGhosttyTerminalOptions = {
   parent: HTMLElement;
   runtime?: GhosttyRuntime;
-  /** Owner of the original fit addon after loadAddon returns successfully. */
   fitAddonOwner?: "controller" | "terminal";
   runtimeOptions?: GhosttyRuntimeOptions;
   terminalOptions?: Omit<ITerminalOptions, "disableStdin" | "ghostty">;
   size?: TerminalSize;
   readOnly?: boolean;
   autoFit?: boolean;
-  /** Cancels a pending runtime load. Listener-only signals must deliver their abort event. */
   signal?: AbortSignal;
   onData?: (bytes: Uint8Array) => void;
   onResize?: (size: TerminalSize) => void;
@@ -303,7 +301,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
     this.disposeController.abort("terminal disposed");
     const abortSubscription = this.abortSubscription;
     this.abortSubscription = undefined;
-    let firstFailure: { error: unknown } | undefined;
+    const cleanup = new FirstFailure();
     for (const handle of [
       abortSubscription,
       this.inputSubscription,
@@ -311,15 +309,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
       this.ownsFitAddon ? this.addon : undefined,
       this.terminal,
     ]) {
-      try {
-        handle?.dispose();
-      } catch (error) {
-        firstFailure ??= { error };
-      }
+      cleanup.run(() => handle?.dispose());
     }
-    if (firstFailure) {
-      throw firstFailure.error;
-    }
+    cleanup.rethrow();
   }
 
   private assertOpen(): void {
@@ -403,12 +395,6 @@ async function loadRuntimeFromModule(
   }
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw signal.reason;
-  }
-}
-
 function isAbortReason(signal: AbortSignal | undefined, cause: unknown): boolean {
   if (!signal?.aborted) {
     return false;
@@ -437,17 +423,11 @@ function combineAbortSignals(
   const abortSecond = () => forward(second);
   const removals: (() => void)[] = [];
   const dispose = () => {
-    let firstFailure: { error: unknown } | undefined;
+    const cleanup = new FirstFailure();
     for (const remove of removals) {
-      try {
-        remove();
-      } catch (error) {
-        firstFailure ??= { error };
-      }
+      cleanup.run(remove);
     }
-    if (firstFailure) {
-      throw firstFailure.error;
-    }
+    cleanup.rethrow();
   };
   const forwardCurrentAbort = () => {
     if (first.aborted) {

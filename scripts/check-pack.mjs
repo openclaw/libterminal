@@ -61,26 +61,21 @@ try {
   const [{ filename, files, size, unpackedSize }] = Array.isArray(pack)
     ? pack
     : Object.values(pack);
+  const entries = [
+    "index",
+    "protocol",
+    "stream",
+    "browser",
+    "node",
+    "worker",
+    "worker-assets",
+    "testing",
+  ];
   const expected = [
     "docs/usage.md",
     "docs/ghostty-upgrade.md",
-    "dist/browser.d.ts",
-    "dist/browser.js",
-    "dist/index.d.ts",
-    "dist/index.js",
-    "dist/node.d.ts",
-    "dist/node.js",
-    "dist/protocol.d.ts",
-    "dist/protocol.js",
-    "dist/stream.d.ts",
-    "dist/stream.js",
-    "dist/testing.d.ts",
-    "dist/testing.js",
-    "dist/worker.d.ts",
-    "dist/worker.js",
-    "dist/worker-assets.d.ts",
-    "dist/worker-assets.js",
     "protocol/terminal-v2.json",
+    ...entries.flatMap((name) => [`dist/${name}.js`, `dist/${name}.d.ts`]),
   ];
   const paths = new Set(files.map((file) => file.path));
   for (const path of expected) {
@@ -171,21 +166,16 @@ globalThis.terminalApi = api;\n`,
       optionalDependenciesAbsent: ["ghostty-web", "node-pty"],
     }),
   );
+  const imports = entries.map((name) => (name === "index" ? pkg.name : `${pkg.name}/${name}`));
   execFileSync(
     process.execPath,
     [
       "--input-type=module",
       "--eval",
-      `await Promise.all(${JSON.stringify([
-        "@openclaw/libterminal",
-        "@openclaw/libterminal/protocol",
-        "@openclaw/libterminal/stream",
-        "@openclaw/libterminal/browser",
-        "@openclaw/libterminal/node",
-        "@openclaw/libterminal/worker",
-        "@openclaw/libterminal/worker-assets",
-        "@openclaw/libterminal/testing",
-      ])}.map((specifier) => import(specifier)));`,
+      `import assert from "node:assert/strict";
+import { LIBTERMINAL_EXPORTS } from "@openclaw/libterminal/testing";
+assert.deepEqual(LIBTERMINAL_EXPORTS, ${JSON.stringify(imports)});
+await Promise.all(LIBTERMINAL_EXPORTS.map((name) => import(name)));`,
     ],
     { cwd: workdir, stdio: "pipe" },
   );
