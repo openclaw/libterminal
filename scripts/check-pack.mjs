@@ -119,6 +119,7 @@ await attachTerminalStream({ write(bytes) { console.log(bytes); } }, output);
     process.execPath,
     [
       fileURLToPath(import.meta.resolve("typescript/lib/tsc.js")),
+      "--ignoreConfig",
       "--noEmit",
       "--strict",
       "--skipLibCheck",

@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: 24.22.1
+  NODE_VERSION: 24.24.0
 
 jobs:
   publish:
@@ -44,7 +44,7 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.28.6
+          version: 11.29.1
           run_install: false
 
       - name: Set up Node

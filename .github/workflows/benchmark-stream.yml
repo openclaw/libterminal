@@ -28,18 +28,18 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.28.6
+          version: 11.29.1
           run_install: false
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
 
       - name: Verify toolchain and install dependencies
         run: |
-          test "$(node --version)" = v24.22.1
-          test "$(pnpm --version)" = 11.28.6
+          test "$(node --version)" = v24.24.0
+          test "$(pnpm --version)" = 11.29.1
           pnpm install --frozen-lockfile
 
       - name: Check
@@ -97,10 +97,10 @@ jobs:
               assert.equal(cell[key], true, `cell ${order}: ${key}`);
             }
             const provenance = cell.measurement.provenance;
-            assert.equal(provenance.node, "v24.22.1");
+            assert.equal(provenance.node, "v24.24.0");
             assert.equal(provenance.platform, "linux");
             assert.equal(provenance.arch, "x64");
-            assert.equal(provenance.packageManager, "pnpm@11.28.6");
+            assert.equal(provenance.packageManager, "pnpm@11.29.1");
             assert.equal(provenance.harnessSha256, harnessSha256);
             assert.equal(provenance.buildSha256, build.buildSha256);
             assert.deepEqual(provenance.buildFiles, build.buildFiles);
