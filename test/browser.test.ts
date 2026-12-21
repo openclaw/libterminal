@@ -1516,6 +1516,36 @@ describe("TerminalHubClient", () => {
     expect(second.listenerCount).toBe(0);
   });
 
+  it("drops a frame when looking up its handler replaces the connection", async () => {
+    const socket = new TestTerminalHubSocket();
+    const replacement = new TestTerminalHubSocket();
+    const sockets = [socket, replacement];
+    const onFrame = vi.fn();
+    const options = {
+      url: "wss://terminal.example",
+      socketFactory: () => sockets.shift()!,
+      get onFrame() {
+        if (socket.readyState === 1) {
+          client.close();
+          client.connect();
+          replacement.open();
+        }
+        return onFrame;
+      },
+    };
+    const client = new TerminalHubClient(options);
+    client.connect();
+    socket.open();
+    const type = TerminalMessageType.Output;
+    socket.receive(encodeTerminalFrame({ type, sessionId: "old" }));
+    await setImmediate();
+    replacement.receive(encodeTerminalFrame({ type, sessionId: "new" }));
+    await setImmediate();
+    expect(onFrame).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "new" }));
+    expect(onFrame.mock.contexts[0]).toBe(options);
+    client.close();
+  });
+
   it("drops an asynchronous frame converted after caller close", async () => {
     const socket = new TestTerminalHubSocket();
     vi.spyOn(socket, "close").mockImplementation(() => {
@@ -1813,6 +1843,36 @@ describe("TerminalHubClient", () => {
         payload: new Uint8Array(1024 * 1024),
       }),
     ).toBe(true);
+  });
+
+  it.each(["predicate", "delay"])("skips a reconnect timer after close in the %s", (phase) => {
+    vi.useFakeTimers();
+    const socket = new TestTerminalHubSocket();
+    const client = new TerminalHubClient({
+      url: "wss://terminal.example",
+      socketFactory: () => socket,
+      shouldReconnect() {
+        if (phase === "predicate") {
+          client.close();
+        }
+        return true;
+      },
+      get reconnectDelayMs() {
+        if (phase === "delay") {
+          client.close();
+        }
+        return 10;
+      },
+    });
+    try {
+      client.connect();
+      socket.open();
+      socket.emitClose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      client.close();
+      vi.useRealTimers();
+    }
   });
 
   it("reconnects only while the application still needs the transport", async () => {

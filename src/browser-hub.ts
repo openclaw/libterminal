@@ -225,7 +225,12 @@ export class TerminalHubClient {
         }
         const frame = tryDecodeTerminalFrame(await bytes, this.options.frameLimits);
         if (frame && acceptsMessages()) {
-          this.notify(() => this.options.onFrame?.(frame));
+          this.notify(() => {
+            const onFrame = this.options.onFrame;
+            if (onFrame != null && acceptsMessages()) {
+              Reflect.apply(onFrame, this.options, [frame]);
+            }
+          });
         }
       });
     };
@@ -260,7 +265,12 @@ export class TerminalHubClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.closedByCaller || this.reconnectTimer || !this.shouldReconnect()) {
+    const latestClose = this.latestClose;
+    if (this.closedByCaller || this.reconnectTimer !== undefined || !this.shouldReconnect()) {
+      return;
+    }
+    const delay = this.options.reconnectDelayMs ?? 1500;
+    if (this.latestClose !== latestClose || this.reconnectTimer !== undefined) {
       return;
     }
     this.reconnectTimer = setTimeout(() => {
@@ -268,7 +278,7 @@ export class TerminalHubClient {
       if (this.shouldReconnect() && !this.closedByCaller) {
         this.connect();
       }
-    }, this.options.reconnectDelayMs ?? 1500);
+    }, delay);
   }
 
   private shouldReconnect(): boolean {
@@ -281,7 +291,7 @@ export class TerminalHubClient {
   }
 
   private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
+    if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }

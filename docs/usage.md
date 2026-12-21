@@ -131,6 +131,9 @@ terminal lifecycle.
 Normalized hub frames own their byte storage, including messages received as
 Node.js `Buffer` values from injected transports. Mutable message bytes are copied
 when received, before queued delivery, so transports can immediately reuse them.
+Closing or replacing a connection discards its queued frames, even if the
+connection changes during callback lookup. Calling `close()` while deciding
+whether or when to reconnect cancels that retry.
 
 ```ts
 import { TerminalHubClient } from "@openclaw/libterminal/browser";
