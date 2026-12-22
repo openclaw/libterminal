@@ -4,6 +4,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+- Print usage or the package version for the stream benchmark without starting measurements. Refresh transitive build and test dependencies within the two-day cooldown.
+
 ## 0.5.0 - 2026-12-21
 
 **Highlights:** Decode terminal frames and control payloads directly from `DataView` and typed arrays, drop stale frames after reconnects, and cancel startup while Ghostty loads. Linux CI now uses Node.js 26.15.1 for the CVE-2026-143945 fix.

@@ -15,6 +15,9 @@ node scripts/benchmark-stream.mjs --smoke
 node scripts/benchmark-stream.mjs
 ```
 
+Use `node scripts/benchmark-stream.mjs --help` for usage and `--version` for the
+package version. Neither command requires a build or starts measurement children.
+
 The CLI imports the built public `@openclaw/libterminal/stream` entry point.
 The focused Vitest test injects the real source module into the same scenarios;
 it does not substitute a queue model or require an earlier build. The script and

@@ -91,20 +91,29 @@ type SmokeReport = {
   }>;
 };
 
+const cli = fileURLToPath(new URL("../scripts/benchmark-stream.mjs", import.meta.url));
+
+it.each(["--help", "-h", "--version"])("prints %s without running a measurement", async (flag) => {
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, flag]);
+  expect(stderr).toBe("");
+  if (flag === "--version") {
+    expect(stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+  } else {
+    expect(stdout).toMatch(/^Usage: .*--smoke/);
+  }
+  expect(stdout).not.toContain("plannedSamples");
+});
+
 // `pnpm check` builds first, so this case must run there. Source-only tests may skip it.
 it.skipIf(!existsSync(new URL("../dist/stream.js", import.meta.url)))(
   "built public stream CLI emits eight valid fresh-child smoke cells",
   async () => {
-    const { stdout, stderr } = await promisify(execFile)(
-      process.execPath,
-      [fileURLToPath(new URL("../scripts/benchmark-stream.mjs", import.meta.url)), "--smoke"],
-      {
-        cwd: new URL("../", import.meta.url),
-        timeout: 45_000,
-        killSignal: "SIGTERM", // The parent cancels and reaps its current measurement child.
-        maxBuffer: 256 * 1024,
-      },
-    );
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "--smoke"], {
+      cwd: new URL("../", import.meta.url),
+      timeout: 45_000,
+      killSignal: "SIGTERM", // The parent cancels and reaps its current measurement child.
+      maxBuffer: 256 * 1024,
+    });
     expect(stderr).toBe("");
     const report = JSON.parse(stdout) as SmokeReport;
     expect(report.schema).toBe(1);

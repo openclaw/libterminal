@@ -329,6 +329,10 @@ export async function runControls(stream) {
   };
 }
 
+async function packageMetadata() {
+  return JSON.parse(await readFile(new URL("package.json", root), "utf8"));
+}
+
 async function identity() {
   const files = (await readdir(new URL("dist/", root)))
     .filter((name) => name.endsWith(".js"))
@@ -339,7 +343,7 @@ async function identity() {
     hash.update(name + "\0");
     hash.update(await readFile(new URL(`dist/${name}`, root)));
   }
-  const metadata = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
+  const metadata = await packageMetadata();
   return {
     buildSha256: hash.digest("hex"),
     buildFiles: files,
@@ -494,6 +498,18 @@ async function childCell(workload, signal) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log("Usage: node scripts/benchmark-stream.mjs [--smoke] [--help] [--version]");
+    console.log(
+      "Run 24 stream measurements, or 8 smaller measurements with --smoke. Run pnpm check first.",
+    );
+    return;
+  }
+  if (args.length === 1 && args[0] === "--version") {
+    console.log((await packageMetadata()).version);
+    return;
+  }
   if (process.argv[2] === "--child") {
     assert.equal(process.argv.length, 4);
     const workload = JSON.parse(process.argv[3]);
