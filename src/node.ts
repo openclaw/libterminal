@@ -93,6 +93,13 @@ export async function loadNodePtyDriver(): Promise<PtyDriver> {
 
 export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<LocalPtySession> {
   throwIfAborted(options.signal);
+  const { command, cwd } = options;
+  if (typeof command !== "string" || !command.trim()) {
+    throw new TypeError("PTY command must be a nonblank string");
+  }
+  if (typeof cwd !== "string" || !cwd.trim()) {
+    throw new TypeError("PTY cwd must be a nonblank string");
+  }
   const size = checkedTerminalSize(options.size ?? { columns: 120, rows: 34 });
   const outputBufferBytes = options.outputBufferBytes ?? 1024 * 1024;
   if (!Number.isSafeInteger(outputBufferBytes) || outputBufferBytes < 1) {
@@ -102,11 +109,11 @@ export async function spawnLocalPty(options: SpawnLocalPtyOptions): Promise<Loca
   const driver = options.driver ?? (await loadNodePtyDriver());
   throwIfAborted(options.signal);
   const decodeInput = createStreamingTextDecoder();
-  const terminal = driver.spawn(options.command, options.args ?? [], {
+  const terminal = driver.spawn(command, options.args ?? [], {
     name: options.name ?? process.env.TERM ?? "xterm-256color",
     columns: size.columns,
     rows: size.rows,
-    cwd: options.cwd,
+    cwd,
     env: options.env ?? currentEnvironment(),
   });
   let inputClosed = false;

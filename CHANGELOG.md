@@ -4,6 +4,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+- Reject missing or blank PTY commands, working directories and terminal hub URLs before launch. Reject blank Ghostty WASM URLs while keeping the default when omitted.
+
 - Print usage or the package version for the stream benchmark without starting measurements. Refresh transitive build and test dependencies within the two-day cooldown.
 
 ## 0.5.0 - 2026-12-21

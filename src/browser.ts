@@ -74,6 +74,9 @@ const runtimeCache = new Map<string | undefined, Promise<GhosttyRuntime>>();
 
 export async function loadGhosttyRuntime(options?: GhosttyRuntimeOptions): Promise<GhosttyRuntime> {
   let wasmUrl = options?.wasmUrl;
+  if (wasmUrl !== undefined && (typeof wasmUrl !== "string" || !wasmUrl.trim())) {
+    throw new LibterminalError("ghostty_unavailable", "wasmUrl must be a nonblank string");
+  }
   if (wasmUrl && typeof document !== "undefined") {
     try {
       wasmUrl = new URL(wasmUrl, document.baseURI).href;
