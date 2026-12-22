@@ -261,7 +261,12 @@ export class TerminalHubClient {
   }
 
   private resolveUrl(): string {
-    return typeof this.options.url === "function" ? this.options.url() : this.options.url;
+    const source = this.options.url;
+    const url = typeof source === "function" ? Reflect.apply(source, this.options, []) : source;
+    if (typeof url !== "string" || !url.trim()) {
+      throw new TypeError("Terminal hub URL must be a nonblank string");
+    }
+    return url;
   }
 
   private scheduleReconnect(): void {

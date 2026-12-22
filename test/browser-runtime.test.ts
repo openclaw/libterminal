@@ -8,6 +8,14 @@ beforeEach(() => {
   load.mockClear();
 });
 
+it.each(["", "  "])("rejects a blank WASM location before loading (%j)", async (wasmUrl) => {
+  await expect(loadGhosttyRuntime({ wasmUrl })).rejects.toMatchObject({
+    code: "ghostty_unavailable",
+    message: expect.stringContaining("wasmUrl"),
+  });
+  expect(load).not.toHaveBeenCalled();
+});
+
 it("caches each explicit WASM URL independently of the default runtime", async () => {
   const [first, same, explicit] = await Promise.all([
     loadGhosttyRuntime(),

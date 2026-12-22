@@ -14,6 +14,20 @@ import {
 import { collectTerminalOutput, createFakeTerminalDuplex, terminalText } from "../src/testing.js";
 
 describe("spawnLocalPty", () => {
+  it.each(["", "  ", undefined])(
+    "rejects missing or blank PTY targets before spawning (%j)",
+    async (value) => {
+      const driver = new FakePtyDriver();
+      await expect(
+        spawnLocalPty({ command: value as string, cwd: "/workspace", driver }),
+      ).rejects.toThrow(/command/);
+      await expect(spawnLocalPty({ command: "sh", cwd: value as string, driver })).rejects.toThrow(
+        /cwd/,
+      );
+      expect(driver.spawnCalls).toBe(0);
+    },
+  );
+
   it("preserves an explicit null abort reason before spawning", async () => {
     const abort = new AbortController();
     abort.abort(null);

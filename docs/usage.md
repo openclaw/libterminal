@@ -82,6 +82,11 @@ async function showOutput(
 }
 ```
 
+Omit `wasmUrl` to use the renderer default. A blank URL rejects the load with
+`ghostty_unavailable`. The hub requires a nonblank URL, including when a callback
+provides it. The hub reports missing, non-string or blank values to `onError`
+before calling the socket factory. The factory handles URL syntax.
+
 Set `fitAddonOwner` when an injected terminal needs the original fit addon in
 `loadAddon`. Use `"terminal"` when the terminal disposes the addon after a
 successful load, or `"controller"` when it borrows the addon. Both pass through
@@ -168,6 +173,10 @@ const terminal = await spawnLocalPty({
 
 await attachLocalStdio(terminal);
 ```
+
+Both `command` and `cwd` are required. Missing or blank values reject with a
+`TypeError` before loading or calling the PTY driver. Valid strings are passed
+unchanged, including spaces in file names.
 
 PTY output queues are bounded by default. Attachments that share stdin each
 receive its input. When the last attachment ends, errors, or aborts, it restores

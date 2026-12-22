@@ -1128,6 +1128,38 @@ describe("attachTerminalStream", () => {
 });
 
 describe("TerminalHubClient", () => {
+  it("preserves the URL callback receiver when call is shadowed", () => {
+    const socketFactory = vi.fn(() => new TestTerminalHubSocket());
+    const options = {
+      url: Object.assign(
+        function (this: { target: string }) {
+          return this.target;
+        },
+        { call: undefined },
+      ),
+      target: "ws://example.test",
+      socketFactory,
+    };
+    const client = new TerminalHubClient(options);
+    client.connect();
+    client.close();
+    expect(socketFactory).toHaveBeenCalledWith(options.target);
+  });
+
+  it.each(["", "  ", undefined])("reports invalid hub URLs without connecting (%j)", (value) => {
+    for (const url of [value as string, () => value as string]) {
+      const onError = vi.fn();
+      const socketFactory = vi.fn(() => new TestTerminalHubSocket());
+      const client = new TerminalHubClient({ url, socketFactory, onError });
+      client.connect();
+      client.close();
+      expect(socketFactory).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringMatching(/url/i) }),
+      );
+    }
+  });
+
   it.each(["factory lookup", "URL resolution", "factory call"] as const)(
     "closes the acquired socket when cancelled during %s",
     (phase) => {
