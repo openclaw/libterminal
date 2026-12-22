@@ -4,7 +4,15 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-22
+
+**Highlights:** A native PTY with an empty or missing `cwd` ran in the caller’s directory. `spawnLocalPty` now rejects the request before starting the command.
+
+### Fixed
+
 - Reject missing or blank PTY commands, working directories and terminal hub URLs before launch. Reject blank Ghostty WASM URLs while keeping the default when omitted.
+
+### Changed
 
 - Print usage or the package version for the stream benchmark without starting measurements. Refresh transitive build and test dependencies within the two-day cooldown.
 
