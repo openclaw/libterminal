@@ -48,16 +48,35 @@ export class ByteChunks {
     }
     return result;
   }
+
+  copyForSubscriber(maxBytes: number): ByteChunks {
+    let start = this.head;
+    if (this.byteLength > maxBytes) {
+      start = this.chunks.length - 1;
+      let remaining = maxBytes - this.chunks[start]!.byteLength;
+      while (start > this.head && this.chunks[start - 1]!.byteLength <= remaining) {
+        start--;
+        remaining -= this.chunks[start]!.byteLength;
+      }
+    }
+    const copy = new ByteChunks();
+    for (let index = start; index < this.chunks.length; index++) {
+      const chunk = this.chunks[index]!;
+      copy.push(copyByteSuffix(chunk, chunk.byteLength, maxBytes));
+    }
+    return copy;
+  }
 }
 
 export class AsyncByteQueue implements AsyncIterableIterator<Uint8Array> {
   private readonly maxBytes: number;
-  private readonly chunks = new ByteChunks();
+  private readonly chunks: ByteChunks;
   private waiters: Array<(result: IteratorResult<Uint8Array>) => void> = [];
   private closed = false;
 
-  constructor(maxBytes: number) {
+  constructor(maxBytes: number, replay?: ByteChunks) {
     this.maxBytes = maxBytes;
+    this.chunks = replay?.copyForSubscriber(maxBytes) ?? new ByteChunks();
   }
 
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {

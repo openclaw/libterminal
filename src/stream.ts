@@ -30,15 +30,33 @@ export type TerminalSubscription = AsyncIterable<Uint8Array> & {
   close(reason?: string): void;
 };
 
+const defaultReplayBytes = 512 * 1024;
+
+function replayCapacity(maxBytes = defaultReplayBytes): number {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError("maxBytes must be a non-negative safe integer");
+  }
+  return maxBytes;
+}
+
+function appendReplay(chunks: ByteChunks, bytes: Uint8Array, maxBytes: number): ByteChunks {
+  const length = byteCount(bytes);
+  if (length === 0 || maxBytes === 0) {
+    return chunks;
+  }
+  const chunk = copyByteSuffix(bytes, length, maxBytes);
+  const retained = chunk.byteLength === maxBytes ? new ByteChunks() : chunks;
+  retained.push(chunk);
+  retained.trimReplay(maxBytes);
+  return retained;
+}
+
 export class BoundedReplayBuffer {
   readonly maxBytes: number;
   private chunks = new ByteChunks();
 
-  constructor(maxBytes = 512 * 1024) {
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-      throw new RangeError("maxBytes must be a non-negative safe integer");
-    }
-    this.maxBytes = maxBytes;
+  constructor(maxBytes = defaultReplayBytes) {
+    this.maxBytes = replayCapacity(maxBytes);
     Object.defineProperty(this, "maxBytes", { writable: false, configurable: false });
   }
 
@@ -47,16 +65,7 @@ export class BoundedReplayBuffer {
   }
 
   append(bytes: Uint8Array): void {
-    const length = byteCount(bytes);
-    if (length === 0 || this.maxBytes === 0) {
-      return;
-    }
-    const chunk = copyByteSuffix(bytes, length, this.maxBytes);
-    if (chunk.byteLength === this.maxBytes) {
-      this.chunks = new ByteChunks();
-    }
-    this.chunks.push(chunk);
-    this.chunks.trimReplay(this.maxBytes);
+    this.chunks = appendReplay(this.chunks, bytes, this.maxBytes);
   }
 
   snapshot(): Uint8Array[] {
@@ -76,7 +85,8 @@ export type TerminalFanoutOptions = {
 };
 
 export class TerminalFanout {
-  private readonly replay: BoundedReplayBuffer;
+  private readonly replayBytes: number;
+  private replay = new ByteChunks();
   private readonly subscriberBufferBytes: number;
   private readonly slowSubscriberPolicy: SlowSubscriberPolicy;
   private readonly onEvent?: (event: FanoutEvent) => void;
@@ -84,7 +94,7 @@ export class TerminalFanout {
   private closed = false;
 
   constructor(options?: TerminalFanoutOptions) {
-    this.replay = new BoundedReplayBuffer(options?.replayBytes);
+    this.replayBytes = replayCapacity(options?.replayBytes);
     this.subscriberBufferBytes = options?.subscriberBufferBytes ?? 1024 * 1024;
     if (!Number.isSafeInteger(this.subscriberBufferBytes) || this.subscriberBufferBytes < 1) {
       throw new RangeError("subscriberBufferBytes must be a positive safe integer");
@@ -106,7 +116,7 @@ export class TerminalFanout {
       return;
     }
     const view = fixedByteView(bytes, length);
-    this.replay.append(view);
+    this.replay = appendReplay(this.replay, view, this.replayBytes);
     const subscribers = [...this.subscribers];
     const events: FanoutEvent[] = [];
     for (const [subscriberId, subscriber] of subscribers) {
@@ -147,12 +157,10 @@ export class TerminalFanout {
     this.assertCanSubscribe(id);
     const replay = options?.replay !== false;
     this.assertCanSubscribe(id);
-    const subscriber = new AsyncByteQueue(this.subscriberBufferBytes);
-    if (replay) {
-      for (const chunk of this.replay.snapshot()) {
-        subscriber.enqueue(chunk, "drop-oldest");
-      }
-    }
+    const subscriber = new AsyncByteQueue(
+      this.subscriberBufferBytes,
+      replay ? this.replay : undefined,
+    );
 
     this.subscribers.set(id, subscriber);
     return {
@@ -179,7 +187,7 @@ export class TerminalFanout {
         events.push(event);
       }
     }
-    this.replay.clear();
+    this.replay = new ByteChunks();
     this.notify(events);
   }
 

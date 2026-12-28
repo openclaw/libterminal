@@ -4,6 +4,10 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Copy only the terminal output a subscriber can keep when it reconnects. Replay still preserves chunk boundaries and gives each subscriber independent bytes.
+
 ## 0.5.1 - 2026-12-22
 
 **Highlights:** A native PTY with an empty or missing `cwd` ran in the caller’s directory. `spawnLocalPty` now rejects the request before starting the command.
