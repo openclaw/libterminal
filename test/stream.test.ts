@@ -277,6 +277,40 @@ describe("TerminalFanout", () => {
     expect(dropped).toEqual([2, 3]);
   });
 
+  it.each([
+    { input: ["aa", "b", "cc"], expected: ["b", "cc"] },
+    { input: ["abcdefgh", "i"], expected: ["i"] },
+    { input: ["a", "bcdefg"], expected: ["defg"] },
+    { input: ["aa", "bb", "cc"], expected: ["bb", "cc"] },
+  ])("seeds a smaller subscriber queue from $input", async ({ input, expected }) => {
+    const onEvent = vi.fn();
+    const fanout = new TerminalFanout({ replayBytes: 8, subscriberBufferBytes: 4, onEvent });
+    for (const chunk of input) {
+      fanout.publish(bytes(chunk));
+    }
+    const viewer = fanout.subscribe("viewer");
+    expect(onEvent).not.toHaveBeenCalled();
+    fanout.close();
+    expect(await collectTerminalOutput(viewer)).toEqual(expected.map(bytes));
+  });
+
+  it("isolates replay copies across subscribers and later reconnects", async () => {
+    const fanout = new TerminalFanout({ replayBytes: 5, subscriberBufferBytes: 3 });
+    fanout.publish(bytes("abcd"));
+    fanout.publish(bytes("ef"));
+    const first = fanout.subscribe("one")[Symbol.asyncIterator]();
+    const second = fanout.subscribe("two");
+    const received = await first.next();
+    expect(received.value).toEqual(bytes("ef"));
+    received.value.fill(0);
+    const third = fanout.subscribe("three");
+    fanout.publish(bytes("g"));
+    fanout.close();
+    for (const viewer of [second, third]) {
+      expect(await collectTerminalOutput(viewer)).toEqual([bytes("ef"), bytes("g")]);
+    }
+  });
+
   it("preserves replay and live order through repeated eviction, reads and close", async () => {
     const fanout = new TerminalFanout({
       replayBytes: 32,
