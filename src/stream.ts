@@ -209,9 +209,7 @@ export class TerminalFanout {
       return;
     }
     const callbacks = new FirstFailure();
-    for (const event of events) {
-      callbacks.run(() => this.onEvent?.(event));
-    }
+    callbacks.runEach(events, (event) => this.onEvent?.(event));
     callbacks.rethrow();
   }
 }

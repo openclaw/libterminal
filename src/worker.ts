@@ -400,13 +400,11 @@ function closeSockets(
   reason: () => string,
   failures = new FirstFailure(),
 ): void {
-  for (const socket of sockets) {
-    failures.run(() => {
-      if (canClose(socket)) {
-        safeClose(socket, code, reason());
-      }
-    });
-  }
+  failures.runEach(sockets, (socket) => {
+    if (canClose(socket)) {
+      safeClose(socket, code, reason());
+    }
+  });
   failures.rethrow();
 }
 

@@ -305,15 +305,16 @@ class BrowserTerminalController implements GhosttyTerminalController {
     const abortSubscription = this.abortSubscription;
     this.abortSubscription = undefined;
     const cleanup = new FirstFailure();
-    for (const handle of [
-      abortSubscription,
-      this.inputSubscription,
-      this.resizeSubscription,
-      this.ownsFitAddon ? this.addon : undefined,
-      this.terminal,
-    ]) {
-      cleanup.run(() => handle?.dispose());
-    }
+    cleanup.runEach(
+      [
+        abortSubscription,
+        this.inputSubscription,
+        this.resizeSubscription,
+        this.ownsFitAddon ? this.addon : undefined,
+        this.terminal,
+      ],
+      (handle) => handle?.dispose(),
+    );
     cleanup.rethrow();
   }
 
